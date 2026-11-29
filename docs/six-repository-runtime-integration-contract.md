@@ -38,7 +38,7 @@ This is the shared communication contract for six runtime repositories plus one 
 - Publish request fields are `activity_id`, `actor_user_id`, and `activity`; duplicate activity IDs must be idempotent.
 - Backend post transaction and outbox event must commit atomically. The dispatcher retries bounded batches and acknowledges only after durable Federation acceptance.
 - Use separate credentials in each direction: Backend's `FEDERATION_INTERNAL_TOKEN` is mapped to Federation's `FEDERATION_INGRESS_TOKEN` for Backend -> Federation; Backend's `FEDERATION_BACKEND_INTERNAL_TOKEN` is mapped to Federation's `BACKEND_INTERNAL_TOKEN` for Federation -> Backend. Generate independent values; no legacy shared-token fallback is permitted. Never reuse end-user access JWTs as service credentials.
-- Federation delivery, inbox and outbox polling remain disabled until signature, consent, replay, durability, idempotency and interoperability gates pass.
+- Backend-to-Federation transactional activity publication uses the single durable push contract. Federation remote delivery and signed inbox acceptance remain independently disabled until signature, consent, replay, durability, idempotency and interoperability gates pass. No Federation-to-Backend outbox polling route exists.
 
 ### Backend -> Data Centre
 - Data Centre's platform listener is private (default port 8095). Current implemented routes include health/readiness/metrics, feature-flag configuration, event intake and audit intake.
