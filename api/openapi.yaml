@@ -8,6 +8,7 @@ info:
     interoperability, security, operational recovery and explicit deployment approval.
 servers:
   - url: https://federation.testagram.site
+security: []
 paths:
   /healthz:
     get:
@@ -103,7 +104,7 @@ paths:
           content:
             application/json:
               schema: { type: object }
-        '400': { description: Invalid handle, limit or cursor }
+        '400': { description: 'Invalid handle, limit or cursor' }
         '404': { description: Bluesky actor not found }
         '502': { description: Public Bluesky API unavailable }
         '503': { description: Federation AT Protocol bridge unavailable }
@@ -318,7 +319,7 @@ paths:
                   duplicate: {type: boolean}
                   recipient: {type: string, format: uri}
         "400": {description: Invalid ActivityPub identity or malformed activity}
-        "401": {description: HTTP Signature is missing, invalid, expired or does not match the activity actor}
+        "401": {description: "HTTP Signature is missing, invalid, expired or does not match the activity actor"}
         "404": {description: Local actor does not exist or has disabled federation}
         "413": {description: Activity exceeds the one-megabyte limit}
         "415": {description: ActivityPub content type required}
