@@ -175,3 +175,14 @@ interoperability tests, signature/replay checks, durable processing, follow /
 undo projection, remote-object authorization and dead-letter operations have
 passed. The API contract control plane and static CI do not activate these
 flags.
+
+
+## InstaBox sleep and recovery contract
+
+The authoritative cross-organ contract is [InstaBox wake/recovery v1](https://github.com/Trendyzima/testagram-api/blob/main/contracts/operations/instabox-wake-recovery-v1.json). Public edge gateways own provider wake; Federation is a protocol/runtime organ, not a provider lifecycle controller.
+
+- Do not add InstaBox API keys, machine IDs or provider lifecycle calls to Federation.
+- Signed inbox requests are acknowledged with HTTP 202 only after their verified activity and idempotency identity are durably committed. A sleeping/unavailable Backend dependency must not produce a false durable-acceptance response.
+- Outbox polling and remote delivery preserve the exact activity/delivery ID, cursor, lease, bounded retry state and dead-letter record across process restarts. A retry must not create a second ActivityPub activity or advance a cursor past uncommitted work.
+- Keep private Backend readiness distinct from Federation process liveness. A ready Federation process does not imply Backend/PostgreSQL readiness; a failed private dependency remains a retryable, fail-closed condition.
+- Keep inbox/outbox and delivery workers disabled until their separate signature, consent, replay, durability, interoperability and live cold-start gates pass. The shared wake contract does not itself enable public federation.
