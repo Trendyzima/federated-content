@@ -25,7 +25,6 @@ type Config struct {
 	BackendInternalToken   string
 	FederationIngressToken string
 	DeliveryWorkerEnabled  bool
-	OutboxPollerEnabled    bool
 	InboxWorkerEnabled     bool
 	InboxAcceptEnabled     bool
 }
@@ -50,11 +49,6 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("FEDERATION_DELIVERY_WORKER_ENABLED must be true or false")
 	}
 	cfg.DeliveryWorkerEnabled = deliveryWorkerEnabled
-	outboxPollerEnabled, err := strconv.ParseBool(env("FEDERATION_OUTBOX_POLLER_ENABLED", "false"))
-	if err != nil {
-		return Config{}, fmt.Errorf("FEDERATION_OUTBOX_POLLER_ENABLED must be true or false")
-	}
-	cfg.OutboxPollerEnabled = outboxPollerEnabled
 	inboxWorkerEnabled, err := strconv.ParseBool(env("FEDERATION_INBOX_WORKER_ENABLED", "false"))
 	if err != nil {
 		return Config{}, fmt.Errorf("FEDERATION_INBOX_WORKER_ENABLED must be true or false")
