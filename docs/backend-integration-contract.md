@@ -60,12 +60,12 @@ Use private network routing plus mTLS where available. If signed service tokens 
 5. Enable a staging-only actor and test account.
 6. Enable public federation only after signature, authorization, idempotency, and interoperability gates pass.
 
-This document defines a contract proposal; it does not claim that the backend endpoints or event publisher already exist.
+The Backend transactional publisher, Federation durable activity-ingress endpoint, and private actor/object/follow bridges are implemented in source. This is source-level evidence only; remote delivery, production activation and interoperability remain subject to the locked Federation acceptance gates.
 
 
 ## Private API client usage
 
-The Federation service uses the Backend private API for actor discovery, readiness and durable published-post outbox polling. Every request carries the internal bearer, API version `1` and a unique request ID. Outbox polling uses bounded pages (`limit <= 99`) and persists `next_cursor` even when `has_more=false`, so the next poll can resume without replaying the entire event history. The Federation service never reads Backend PostgreSQL, native identity/session tables or user access tokens directly. It uses only the dedicated direction-specific Backend service bearer.
+The Federation service uses the Backend private API for actor discovery, readiness, canonical public-object resolution, remote-follow changes and remote-subscription verification. Local post publication has one authoritative direction: Backend commits the post and its Federation outbox event in the same transaction, then its bounded dispatcher sends the activity to Federation `POST /internal/v1/activities`. Federation durably accepts the activity and delivery jobs before returning HTTP 202; Backend acknowledges its outbox only after that acceptance. Federation does not poll a Backend outbox and exposes no `/internal/v1/federation/outbox` endpoint. This avoids two competing publishers and duplicate ActivityPub activities. Every private request uses the direction-specific service bearer, API version `1` and a request ID. Federation never reads Backend PostgreSQL, native identity/session tables or user access tokens directly.
 
 
 ## Private Backend bridge contract
