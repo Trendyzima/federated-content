@@ -30,10 +30,9 @@ paths:
                   status: { type: string, const: configured }
                   workers:
                     type: object
-                    required: [delivery_worker, outbox_poller, inbox_worker, inbox_accept]
+                    required: [delivery_worker, inbox_worker, inbox_accept]
                     properties:
                       delivery_worker: { type: boolean }
-                      outbox_poller: { type: boolean }
                       inbox_worker: { type: boolean }
                       inbox_accept: { type: boolean }
         '401': { $ref: '#/components/responses/Unauthorized' }
