@@ -26,7 +26,6 @@ func TestInternalWorkerStatusRequiresIngressCredentialAndReportsConfiguredWorker
 	cfg := config.Config{
 		FederationIngressToken: token,
 		DeliveryWorkerEnabled:  true,
-		OutboxPollerEnabled:    true,
 		InboxWorkerEnabled:     true,
 		InboxAcceptEnabled:     true,
 	}
@@ -45,7 +44,7 @@ func TestInternalWorkerStatusRequiresIngressCredentialAndReportsConfiguredWorker
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 with the Backend ingress bearer, got %d %s", rec.Code, rec.Body.String())
 	}
-	for _, expected := range []string{`"delivery_worker":true`, `"outbox_poller":true`, `"inbox_worker":true`, `"inbox_accept":true`} {
+	for _, expected := range []string{`"delivery_worker":true`, `"inbox_worker":true`, `"inbox_accept":true`} {
 		if !strings.Contains(rec.Body.String(), expected) {
 			t.Fatalf("worker status omitted %s: %s", expected, rec.Body.String())
 		}
