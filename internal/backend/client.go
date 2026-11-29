@@ -3,7 +3,6 @@ package backend
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 )
 
 var canonicalPostIDPattern = regexp.MustCompile("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
@@ -25,21 +23,6 @@ type ActorProfile struct {
 	DisplayName       string `json:"display_name"`
 	Summary           string `json:"summary"`
 	FederationEnabled bool   `json:"federation_enabled"`
-}
-
-type OutboxEvent struct {
-	ID        string          `json:"$id"`
-	EventType string          `json:"event_type"`
-	ActorID   string          `json:"actor_id"`
-	ObjectID  string          `json:"object_id"`
-	Payload   json.RawMessage `json:"payload"`
-	CreatedAt string          `json:"created_at"`
-}
-
-type OutboxPage struct {
-	Events     []OutboxEvent `json:"events"`
-	NextCursor string        `json:"next_cursor"`
-	HasMore    bool          `json:"has_more"`
 }
 
 type Client struct {
@@ -241,79 +224,6 @@ func (c *Client) resolveActorPath(ctx context.Context, path, expectedHandle stri
 	}
 	if !envelope.OK || !envelope.Data.FederationEnabled || envelope.Data.UserID == "" || envelope.Data.Handle == "" || (expectedHandle != "" && envelope.Data.Handle != expectedHandle) {
 		return ActorProfile{}, errors.New("Backend actor lookup returned an invalid or ineligible profile")
-	}
-	return envelope.Data, nil
-}
-
-func (c *Client) ListOutbox(ctx context.Context, after string, limit int) (OutboxPage, error) {
-	if limit < 1 || limit > 99 {
-		return OutboxPage{}, errors.New("outbox limit must be between 1 and 99")
-	}
-	if len(after) > 128 || strings.ContainsAny(after, "\r\n") {
-		return OutboxPage{}, errors.New("outbox cursor is invalid")
-	}
-	if after != "" {
-		decoded, err := base64.RawURLEncoding.DecodeString(after)
-		if err != nil || len(decoded) == 0 || len(decoded) > 36 {
-			return OutboxPage{}, errors.New("outbox cursor is invalid")
-		}
-	}
-	query := url.Values{}
-	query.Set("limit", fmt.Sprint(limit))
-	if after != "" {
-		query.Set("after", after)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/internal/v1/federation/outbox?"+query.Encode(), nil)
-	if err != nil {
-		return OutboxPage{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("X-Testagram-API-Version", "1")
-	req.Header.Set("X-Request-ID", newRequestID())
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return OutboxPage{}, fmt.Errorf("Backend outbox request failed: %w", err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
-	if err != nil {
-		return OutboxPage{}, fmt.Errorf("read Backend outbox response: %w", err)
-	}
-	if len(raw) > 1<<20 {
-		return OutboxPage{}, errors.New("Backend outbox response exceeded 1 MiB")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return OutboxPage{}, fmt.Errorf("Backend outbox returned HTTP %d", resp.StatusCode)
-	}
-	var envelope struct {
-		OK   bool       `json:"ok"`
-		Data OutboxPage `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err != nil || !envelope.OK {
-		return OutboxPage{}, errors.New("Backend outbox returned an invalid response envelope")
-	}
-	if len(envelope.Data.Events) > limit || (envelope.Data.HasMore && envelope.Data.NextCursor == "") {
-		return OutboxPage{}, errors.New("Backend outbox returned invalid pagination metadata")
-	}
-	if envelope.Data.NextCursor != "" {
-		decoded, err := base64.RawURLEncoding.DecodeString(envelope.Data.NextCursor)
-		if err != nil || len(decoded) == 0 || len(decoded) > 36 {
-			return OutboxPage{}, errors.New("Backend outbox returned an invalid next cursor")
-		}
-	}
-	seen := make(map[string]struct{}, len(envelope.Data.Events))
-	for _, event := range envelope.Data.Events {
-		if _, duplicate := seen[event.ID]; duplicate {
-			return OutboxPage{}, errors.New("Backend outbox returned duplicate event IDs")
-		}
-		seen[event.ID] = struct{}{}
-		if _, err := time.Parse(time.RFC3339, event.CreatedAt); err != nil {
-			return OutboxPage{}, errors.New("Backend outbox returned an invalid event timestamp")
-		}
-		if event.ID == "" || event.EventType != "testagram.post.published" || event.ActorID == "" || event.ObjectID == "" || len(event.Payload) == 0 {
-			return OutboxPage{}, errors.New("Backend outbox returned an invalid or ineligible event")
-		}
 	}
 	return envelope.Data, nil
 }
