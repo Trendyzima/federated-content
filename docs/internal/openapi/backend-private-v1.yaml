@@ -13,6 +13,30 @@ servers:
 security:
   - federationServiceBearer: []
 paths:
+  /internal/v1/worker-status:
+    get:
+      operationId: inspectFederationWorkerStatus
+      summary: Inspect configured durable Federation workers
+      description: Internal Backend operations probe. Reports configuration only; it does not activate or prove worker health.
+      responses:
+        '200':
+          description: Worker configuration snapshot
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, workers]
+                properties:
+                  status: { type: string, const: configured }
+                  workers:
+                    type: object
+                    required: [delivery_worker, outbox_poller, inbox_worker, inbox_accept]
+                    properties:
+                      delivery_worker: { type: boolean }
+                      outbox_poller: { type: boolean }
+                      inbox_worker: { type: boolean }
+                      inbox_accept: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /internal/v1/activities:
     post:
       operationId: enqueueAuthorizedActivity
