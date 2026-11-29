@@ -25,6 +25,88 @@ paths:
           description: Federation PostgreSQL and the private Backend identity dependency are healthy.
         "503":
           description: Federation storage or the private Backend dependency is unavailable.
+  /.well-known/nodeinfo:
+    get:
+      operationId: nodeInfoDiscovery
+      summary: Discover the instance NodeInfo document
+      responses:
+        '200':
+          description: NodeInfo discovery links
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [links]
+                properties:
+                  links:
+                    type: array
+                    items:
+                      type: object
+                      required: [rel, href]
+                      properties:
+                        rel: { type: string }
+                        href: { type: string, format: uri }
+  /nodeinfo/2.1:
+    get:
+      operationId: nodeInfo
+      summary: Publish protocol and software metadata for NodeInfo 2.1
+      responses:
+        '200':
+          description: NodeInfo 2.1 instance metadata
+          content:
+            application/json:
+              schema: { type: object }
+  /v1/atproto/actors/{handle}:
+    get:
+      operationId: resolveATProtoActor
+      summary: Resolve a public Bluesky profile by handle
+      parameters:
+        - in: path
+          name: handle
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 253 }
+      responses:
+        '200':
+          description: Resolved AT Protocol profile
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [source, actor]
+                properties:
+                  source: { type: string, const: bluesky-atproto }
+                  actor: { type: object }
+        '400': { description: Invalid Bluesky handle }
+        '404': { description: Bluesky actor not found }
+        '502': { description: Public Bluesky API unavailable }
+        '503': { description: Federation AT Protocol bridge unavailable }
+  /v1/atproto/actors/{handle}/feed:
+    get:
+      operationId: getATProtoAuthorFeed
+      summary: Fetch a public Bluesky author feed
+      parameters:
+        - in: path
+          name: handle
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 253 }
+        - in: query
+          name: limit
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 25, default: 20 }
+        - in: query
+          name: cursor
+          required: false
+          schema: { type: string, maxLength: 512 }
+      responses:
+        '200':
+          description: Public author feed page
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { description: Invalid handle, limit or cursor }
+        '404': { description: Bluesky actor not found }
+        '502': { description: Public Bluesky API unavailable }
+        '503': { description: Federation AT Protocol bridge unavailable }
   /.well-known/webfinger:
     get:
       operationId: webfinger
