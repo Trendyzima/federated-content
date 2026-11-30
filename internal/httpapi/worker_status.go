@@ -9,7 +9,6 @@ import (
 	"database/sql"
 	"strings"
 
-	"github.com/Trendyzima/federated-content/internal/store"
 )
 
 func (s *Server) internalWorkerStatus(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +92,7 @@ func (s *Server) internalDeadLetters(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			activityID, err := s.state.RetryDelivery(r.Context(), input.DeliveryID)
-			if errors.Is(err, store.ErrNotFound) || errors.Is(err, sql.ErrNoRows) {
+			if errors.Is(err, sql.ErrNoRows) {
 				writeError(w, http.StatusNotFound, "dead_letter_not_found", "No retryable delivery dead letter exists for that ID")
 				return
 			}
