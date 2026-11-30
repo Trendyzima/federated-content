@@ -260,7 +260,7 @@ func TestInboxLeaseRetryAndDeadLetterLifecycle(t *testing.T) {
 	}
 
 	exhaustedID := "https://remote.example/activities/inbox-exhausted-" + suffix
-	exhaustedPayload := []byte("{\\"id\\":\\"" + exhaustedID + "\\",\\"type\\":\\"Follow\\",\\"actor\\":\\"" + actorURI + "\\",\\"object\\":\\"https://federation.testagram.site/users/test\\"}")
+\texhaustedPayload := []byte(fmt.Sprintf(`{"id":%q,"type":"Follow","actor":%q,"object":"https://federation.testagram.site/users/test"}`, exhaustedID, actorURI))
 	if inserted, err := s.StoreInbox(ctx, exhaustedID, actorURI, recipient, "Follow", exhaustedPayload); err != nil || !inserted {
 		t.Fatalf("exhausted inbox insert inserted=%v err=%v", inserted, err)
 	}
