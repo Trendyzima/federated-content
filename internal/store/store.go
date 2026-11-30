@@ -331,8 +331,8 @@ func (s *Store) EnqueueOutboxForLocalActor(ctx context.Context, activityID, acto
 		}
 
 		for _, inbox := range page {
-			inbox = strings.TrimSpace(inbox)
 			afterInbox = inbox
+			inbox = strings.TrimSpace(inbox)
 			if inbox == "" || validateStoredInboxURL(inbox) != nil {
 				// Invalid legacy endpoints are never delivered to. They do not
 				// prevent valid followers from receiving the activity.
