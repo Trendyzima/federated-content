@@ -242,3 +242,17 @@ func TestGetPublicObjectRejectsNonCanonicalPostIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveActorMapsCanonicalFederationOptOutToNotFound(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"data":{"user_id":"user_123","handle":"alice","federation_enabled":false},"error":null}`))
+	}))
+	defer server.Close()
+	client, err := New(server.URL, strings.Repeat("t", 40), server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ResolveActorByID(context.Background(), "user_123"); !errors.Is(err, ErrActorNotFound) {
+		t.Fatalf("disabled actor error = %v, want ErrActorNotFound", err)
+	}
+}

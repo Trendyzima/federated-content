@@ -61,7 +61,7 @@ func main() {
 			logger.Error("delivery worker requires FEDERATION_DATABASE_URL")
 			os.Exit(1)
 		}
-		deliveryWorker, err = worker.NewDeliveryWorker(federationStore, nil, logger)
+		deliveryWorker, err = worker.NewDeliveryWorker(federationStore, backendClient, nil, logger)
 		if err != nil {
 			logger.Error("delivery worker initialization failed", "error", err)
 			os.Exit(1)

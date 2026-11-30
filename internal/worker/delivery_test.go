@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,8 +16,20 @@ import (
 	"time"
 
 	"github.com/Trendyzima/federated-content/internal/activitypub"
+	"github.com/Trendyzima/federated-content/internal/backend"
 	"github.com/Trendyzima/federated-content/internal/store"
 )
+
+type fakeDeliveryEligibility struct {
+	profile backend.ActorProfile
+	err     error
+	calls   int
+}
+
+func (f *fakeDeliveryEligibility) ResolveActorByID(context.Context, string) (backend.ActorProfile, error) {
+	f.calls++
+	return f.profile, f.err
+}
 
 type fakeDeliveryStore struct {
 	deliveries []store.Delivery
@@ -56,7 +69,7 @@ func (r deliveryKeyResolver) Resolve(context.Context, string) (activitypub.Publi
 	return r.key, nil
 }
 
-func newDeliveryFixture(t *testing.T, responseStatus int) (*fakeDeliveryStore, *httptest.Server, *DeliveryWorker) {
+func newDeliveryFixture(t *testing.T, responseStatus int) (*fakeDeliveryStore, *httptest.Server, *DeliveryWorker, *fakeDeliveryEligibility) {
 	t.Helper()
 	private, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -104,21 +117,25 @@ func newDeliveryFixture(t *testing.T, responseStatus int) (*fakeDeliveryStore, *
 	}
 	client := server.Client()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	worker, err := NewDeliveryWorker(state, client, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	eligibility := &fakeDeliveryEligibility{profile: backend.ActorProfile{UserID: "user_1", Handle: "alice", FederationEnabled: true}}
+	worker, err := NewDeliveryWorker(state, eligibility, client, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return state, server, worker
+	return state, server, worker, eligibility
 }
 
 func TestDeliveryWorkerSignsAndAcknowledgesSuccessfulDelivery(t *testing.T) {
-	state, _, worker := newDeliveryFixture(t, http.StatusAccepted)
+	state, _, worker, eligibility := newDeliveryFixture(t, http.StatusAccepted)
 	count, err := worker.ProcessBatch(context.Background())
 	if count != 1 || err != nil {
 		t.Fatalf("ProcessBatch count=%d err=%v", count, err)
 	}
 	if len(state.acked) != 1 || state.acked[0] != 7 || len(state.failed) != 0 {
 		t.Fatalf("unexpected delivery state: acked=%v failed=%v", state.acked, state.failed)
+	}
+	if eligibility.calls != 1 {
+		t.Fatalf("Backend eligibility was checked %d times, want once before delivery", eligibility.calls)
 	}
 }
 
@@ -134,7 +151,7 @@ func TestDeliveryWorkerRetriesTemporaryFailuresAndDeadLettersPermanentFailures(t
 		{name: "gone inbox dead letters", status: http.StatusGone, permanent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			state, _, worker := newDeliveryFixture(t, tc.status)
+			state, _, worker, _ := newDeliveryFixture(t, tc.status)
 			count, err := worker.ProcessBatch(context.Background())
 			if count != 1 || err == nil {
 				t.Fatalf("ProcessBatch count=%d err=%v", count, err)
@@ -143,6 +160,42 @@ func TestDeliveryWorkerRetriesTemporaryFailuresAndDeadLettersPermanentFailures(t
 				t.Fatalf("unexpected retry/dead-letter state: acked=%v failed=%+v", state.acked, state.failed)
 			}
 		})
+	}
+}
+
+func TestDeliveryWorkerDeadLettersQueuedActivityAfterBackendOptOut(t *testing.T) {
+	state, _, worker, eligibility := newDeliveryFixture(t, http.StatusAccepted)
+	eligibility.profile.FederationEnabled = false
+	count, err := worker.ProcessBatch(context.Background())
+	if count != 1 {
+		t.Fatalf("ProcessBatch count=%d err=%v, want one processed delivery", count, err)
+	}
+	if len(state.acked) != 0 || len(state.failed) != 1 || !state.failed[0].permanent {
+		t.Fatalf("opted-out actor's queued delivery was not stopped permanently: acked=%v failed=%+v", state.acked, state.failed)
+	}
+}
+
+func TestDeliveryWorkerRetriesWhenBackendEligibilityCannotBeChecked(t *testing.T) {
+	state, _, worker, eligibility := newDeliveryFixture(t, http.StatusAccepted)
+	eligibility.err = errors.New("Backend temporarily unavailable")
+	count, err := worker.ProcessBatch(context.Background())
+	if count != 1 {
+		t.Fatalf("ProcessBatch count=%d err=%v, want one processed delivery", count, err)
+	}
+	if len(state.acked) != 0 || len(state.failed) != 1 || state.failed[0].permanent {
+		t.Fatalf("Backend outage must defer delivery: acked=%v failed=%+v", state.acked, state.failed)
+	}
+}
+
+func TestDeliveryWorkerStopsWhenCanonicalHandleChanges(t *testing.T) {
+	state, _, worker, eligibility := newDeliveryFixture(t, http.StatusAccepted)
+	eligibility.profile.Handle = "alice_renamed"
+	count, err := worker.ProcessBatch(context.Background())
+	if count != 1 {
+		t.Fatalf("ProcessBatch count=%d err=%v, want one processed delivery", count, err)
+	}
+	if len(state.acked) != 0 || len(state.failed) != 1 || !state.failed[0].permanent {
+		t.Fatalf("stale actor delivery was not stopped: acked=%v failed=%+v", state.acked, state.failed)
 	}
 }
 
