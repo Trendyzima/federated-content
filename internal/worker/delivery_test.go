@@ -2,10 +2,10 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"errors"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -22,8 +22,8 @@ import (
 
 type fakeDeliveryEligibility struct {
 	profile backend.ActorProfile
-	err error
-	calls int
+	err     error
+	calls   int
 }
 
 func (f *fakeDeliveryEligibility) ResolveActorByID(context.Context, string) (backend.ActorProfile, error) {
