@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Trendyzima/federated-content/internal/activitypub"
+	"github.com/Trendyzima/federated-content/internal/backend"
 	"github.com/Trendyzima/federated-content/internal/store"
 )
 
@@ -23,17 +24,25 @@ type DeliveryStore interface {
 	FailDelivery(context.Context, int64, string, string, bool) error
 }
 
+type DeliveryEligibility interface {
+	ResolveActorByID(context.Context, string) (backend.ActorProfile, error)
+}
+
 type DeliveryWorker struct {
 	store    DeliveryStore
+	backend  DeliveryEligibility
 	client   *http.Client
 	logger   *slog.Logger
 	interval time.Duration
 	batch    int
 }
 
-func NewDeliveryWorker(state DeliveryStore, client *http.Client, logger *slog.Logger) (*DeliveryWorker, error) {
+func NewDeliveryWorker(state DeliveryStore, backendClient DeliveryEligibility, client *http.Client, logger *slog.Logger) (*DeliveryWorker, error) {
 	if state == nil {
 		return nil, errors.New("delivery worker requires Federation storage")
+	}
+	if backendClient == nil {
+		return nil, errors.New("delivery worker requires private Backend actor-eligibility checks")
 	}
 	if client == nil {
 		client = activitypub.NewRemoteHTTPSClient()
@@ -41,7 +50,7 @@ func NewDeliveryWorker(state DeliveryStore, client *http.Client, logger *slog.Lo
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &DeliveryWorker{store: state, client: client, logger: logger, interval: 5 * time.Second, batch: 25}, nil
+	return &DeliveryWorker{store: state, backend: backendClient, client: client, logger: logger, interval: 5 * time.Second, batch: 25}, nil
 }
 
 func (w *DeliveryWorker) Run(ctx context.Context) {
@@ -90,8 +99,19 @@ func (w *DeliveryWorker) deliver(ctx context.Context, delivery store.Delivery) e
 	if err != nil {
 		return fail("local signing actor is unavailable: "+err.Error(), false)
 	}
-	if actor.ActorURI != delivery.ActorURI || actor.PublicKeyID == "" || actor.PrivateKeyPEM == "" {
-		return fail("local signing actor key is unavailable or mismatched", true)
+	if actor.ActorURI != delivery.ActorURI || actor.UserID == "" || actor.Username == "" || actor.PublicKeyID == "" || actor.PrivateKeyPEM == "" {
+		return fail("local signing actor key or identity is unavailable or mismatched", true)
+	}
+	// Revalidate canonical Backend consent immediately before every outbound send.
+	profile, err := w.backend.ResolveActorByID(ctx, actor.UserID)
+	if errors.Is(err, backend.ErrActorNotFound) {
+		return fail("local actor is no longer eligible for federation", true)
+	}
+	if err != nil {
+		return fail("recheck local actor federation eligibility: "+err.Error(), false)
+	}
+	if !profile.FederationEnabled || profile.UserID != actor.UserID || !strings.EqualFold(profile.Handle, actor.Username) {
+		return fail("local actor identity or federation eligibility changed", true)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, delivery.InboxURL, bytes.NewReader(delivery.Payload))
 	if err != nil {
