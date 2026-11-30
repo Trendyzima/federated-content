@@ -36,6 +36,10 @@ ALTER TABLE inbox_activities ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL 
 ALTER TABLE inbox_activities ADD COLUMN IF NOT EXISTS available_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 ALTER TABLE inbox_activities ADD COLUMN IF NOT EXISTS lease_token TEXT;
 ALTER TABLE inbox_activities ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+-- Existing dead letters predate the retryability marker; fail closed and do
+-- not make historical permanent rejections retryable by default.
+ALTER TABLE inbox_activities ADD COLUMN IF NOT EXISTS permanent_failure BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE inbox_activities ALTER COLUMN permanent_failure SET DEFAULT FALSE;
 ALTER TABLE inbox_activities DROP CONSTRAINT IF EXISTS inbox_activities_state_check;
 ALTER TABLE inbox_activities ADD CONSTRAINT inbox_activities_state_check
     CHECK (state IN ('accepted','processing','retry','processed','rejected','dead_letter'));
@@ -127,3 +131,16 @@ CREATE TABLE IF NOT EXISTS remote_object_tombstones (
     deleted_at TIMESTAMPTZ NOT NULL,
     activity_id TEXT NOT NULL UNIQUE
 );
+
+
+CREATE TABLE IF NOT EXISTS federation_recovery_audit (
+    id BIGSERIAL PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('delivery','inbox')),
+    target_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('retry')),
+    attempts_before INTEGER NOT NULL CHECK (attempts_before >= 0),
+    requested_by TEXT NOT NULL DEFAULT 'backend-internal',
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS federation_recovery_audit_requested_idx
+    ON federation_recovery_audit (requested_at DESC, id DESC);

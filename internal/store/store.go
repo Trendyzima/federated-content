@@ -529,3 +529,143 @@ func (s *Store) RecordOutboxDeadLetter(ctx context.Context, eventID, eventType, 
 	}
 	return nil
 }
+
+// DeadLetter is a redacted operational view. Activity payloads are deliberately
+// excluded; operators can inspect retry metadata without exposing message bodies.
+type DeadLetter struct {
+	Kind              string    `json:"kind"`
+	DeliveryID        int64     `json:"delivery_id,omitempty"`
+	ActivityID        string    `json:"activity_id"`
+	ActorURI          string    `json:"actor_uri"`
+	InboxURL          string    `json:"inbox_url,omitempty"`
+	RecipientUsername string    `json:"recipient_username,omitempty"`
+	ActivityType      string    `json:"activity_type,omitempty"`
+	Attempts          int       `json:"attempts"`
+	PermanentFailure  bool      `json:"permanent_failure,omitempty"`
+	LastError         string    `json:"last_error"`
+	CreatedAt         time.Time `json:"created_at"`
+}
+
+func (s *Store) ListDeadLetters(ctx context.Context, kind string, limit int) ([]DeadLetter, error) {
+	if limit < 1 || limit > 100 {
+		return nil, errors.New("dead-letter limit must be between 1 and 100")
+	}
+	var rows *sql.Rows
+	var err error
+	switch kind {
+	case "delivery":
+		rows, err = s.db.QueryContext(ctx, `SELECT d.id,d.activity_id,o.actor_uri,d.inbox_url,d.attempts,d.last_error,d.created_at
+			FROM delivery_jobs d JOIN outbox_activities o ON o.activity_id=d.activity_id
+			WHERE d.state='dead_letter' ORDER BY d.created_at,d.id LIMIT $1`, limit)
+	case "inbox":
+		rows, err = s.db.QueryContext(ctx, `SELECT activity_id,actor_uri,recipient_username,activity_type,attempts,permanent_failure,last_error,received_at
+			FROM inbox_activities WHERE state='dead_letter'
+			ORDER BY received_at,activity_id LIMIT $1`, limit)
+	default:
+		return nil, errors.New("dead-letter kind must be delivery or inbox")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query federation %s dead letters: %w", kind, err)
+	}
+	defer rows.Close()
+	items := make([]DeadLetter, 0)
+	for rows.Next() {
+		var item DeadLetter
+		item.Kind = kind
+		if kind == "delivery" {
+			if err := rows.Scan(&item.DeliveryID, &item.ActivityID, &item.ActorURI, &item.InboxURL, &item.Attempts, &item.LastError, &item.CreatedAt); err != nil {
+				return nil, fmt.Errorf("scan federation delivery dead letter: %w", err)
+			}
+		} else {
+			if err := rows.Scan(&item.ActivityID, &item.ActorURI, &item.RecipientUsername, &item.ActivityType, &item.Attempts, &item.PermanentFailure, &item.LastError, &item.CreatedAt); err != nil {
+				return nil, fmt.Errorf("scan federation inbox dead letter: %w", err)
+			}
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate federation %s dead letters: %w", kind, err)
+	}
+	return items, nil
+}
+
+func (s *Store) DeadLetterCounts(ctx context.Context) (int64, int64, error) {
+	var deliveries, inbox int64
+	err := s.db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM delivery_jobs WHERE state='dead_letter'),
+		(SELECT count(*) FROM inbox_activities WHERE state='dead_letter')`).Scan(&deliveries, &inbox)
+	if err != nil {
+		return 0, 0, fmt.Errorf("count federation dead letters: %w", err)
+	}
+	return deliveries, inbox, nil
+}
+
+// RetryDelivery requeues only a terminal delivery. The normal worker still
+// revalidates current actor eligibility and inbox reachability before sending.
+func (s *Store) RetryDelivery(ctx context.Context, id int64) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("begin federation delivery recovery: %w", err)
+	}
+	defer tx.Rollback()
+	var attempts int
+	if err := tx.QueryRowContext(ctx, "SELECT attempts FROM delivery_jobs WHERE id=$1 AND state='dead_letter' FOR UPDATE", id).Scan(&attempts); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", sql.ErrNoRows
+		}
+		return "", fmt.Errorf("lock federation delivery dead letter: %w", err)
+	}
+	var activityID string
+	err = tx.QueryRowContext(ctx, `UPDATE delivery_jobs
+		SET state='pending',attempts=0,available_at=NOW(),lease_token=NULL,lease_until=NULL,last_error=''
+		WHERE id=$1 AND state='dead_letter'
+		RETURNING activity_id`, id).Scan(&activityID)
+	if err != nil {
+		return "", fmt.Errorf("requeue federation delivery dead letter: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO federation_recovery_audit(kind,target_id,action,attempts_before) VALUES('delivery',$1,'retry',$2)", fmt.Sprint(id), attempts); err != nil {
+		return "", fmt.Errorf("audit federation delivery recovery: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("commit federation delivery recovery: %w", err)
+	}
+	return activityID, nil
+}
+
+// RetryInbox requeues only exhausted transient processing. Permanently rejected
+// signature/identity/policy failures are not eligible for this operation.
+func (s *Store) RetryInbox(ctx context.Context, activityID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin federation inbox recovery: %w", err)
+	}
+	defer tx.Rollback()
+	var attempts int
+	if err := tx.QueryRowContext(ctx, "SELECT attempts FROM inbox_activities WHERE activity_id=$1 AND state='dead_letter' AND permanent_failure=FALSE FOR UPDATE", activityID).Scan(&attempts); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return sql.ErrNoRows
+		}
+		return fmt.Errorf("lock federation inbox dead letter: %w", err)
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE inbox_activities
+		SET state='retry',attempts=0,available_at=NOW(),lease_token=NULL,lease_until=NULL,
+		    processed_at=NULL,last_error='',permanent_failure=FALSE
+		WHERE activity_id=$1 AND state='dead_letter' AND permanent_failure=FALSE`, activityID)
+	if err != nil {
+		return fmt.Errorf("requeue federation inbox dead letter: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return sql.ErrNoRows
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO federation_recovery_audit(kind,target_id,action,attempts_before) VALUES('inbox',$1,'retry',$2)", activityID, attempts); err != nil {
+		return fmt.Errorf("audit federation inbox recovery: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit federation inbox recovery: %w", err)
+	}
+	return nil
+}

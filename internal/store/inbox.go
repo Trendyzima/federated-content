@@ -36,7 +36,7 @@ func (s *Store) ClaimInbox(ctx context.Context, limit int, lease time.Duration) 
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx, `UPDATE inbox_activities
-		SET state='dead_letter',lease_token=NULL,lease_until=NULL,
+		SET state='dead_letter',permanent_failure=FALSE,lease_token=NULL,lease_until=NULL,
 		    last_error=CASE WHEN last_error='' THEN 'maximum processing attempts exceeded' ELSE last_error END
 		WHERE attempts >= $1 AND (
 		    state IN ('accepted','retry') OR (state='processing' AND lease_until < NOW())
@@ -115,6 +115,7 @@ func (s *Store) FailInbox(ctx context.Context, activityID, leaseToken, reason st
 	}
 	result, err := s.db.ExecContext(ctx, `UPDATE inbox_activities SET
 		state=CASE WHEN $3 OR attempts >= $4 THEN 'dead_letter' ELSE 'retry' END,
+		permanent_failure=$3,
 		available_at=CASE WHEN $3 OR attempts >= $4 THEN available_at ELSE NOW()+(LEAST(900.0,(1 << LEAST(attempts,10))::double precision*(0.5+random())) * INTERVAL '1 second') END,
 		lease_token=NULL,lease_until=NULL,last_error=$5
 		WHERE activity_id=$1 AND state='processing' AND lease_token=$2`,

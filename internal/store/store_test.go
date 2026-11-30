@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -246,11 +248,42 @@ func TestInboxLeaseRetryAndDeadLetterLifecycle(t *testing.T) {
 	if err := s.FailInbox(ctx, retry.ActivityID, retry.LeaseToken, "unsupported activity type", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.db.QueryRowContext(ctx, "SELECT state FROM inbox_activities WHERE activity_id=$1", retryID).Scan(&state); err != nil {
+	var permanentFailure bool
+	if err := s.db.QueryRowContext(ctx, "SELECT state,permanent_failure FROM inbox_activities WHERE activity_id=$1", retryID).Scan(&state, &permanentFailure); err != nil {
 		t.Fatal(err)
 	}
-	if state != "dead_letter" {
-		t.Fatalf("permanent inbox failure state=%q, want dead_letter", state)
+	if state != "dead_letter" || !permanentFailure {
+		t.Fatalf("permanent inbox failure state=%q permanent_failure=%v, want dead_letter/true", state, permanentFailure)
+	}
+	if err := s.RetryInbox(ctx, retryID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("permanently rejected inbox activity must not be retryable, got %v", err)
+	}
+
+	exhaustedID := "https://remote.example/activities/inbox-exhausted-" + suffix
+	exhaustedPayload := []byte(fmt.Sprintf(`{"id":%q,"type":"Follow","actor":%q,"object":"https://federation.testagram.site/users/test"}`, exhaustedID, actorURI))
+	if inserted, err := s.StoreInbox(ctx, exhaustedID, actorURI, recipient, "Follow", exhaustedPayload); err != nil || !inserted {
+		t.Fatalf("exhausted inbox insert inserted=%v err=%v", inserted, err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE inbox_activities SET attempts=$2,state='retry',available_at=NOW()-INTERVAL '1 second' WHERE activity_id=$1", exhaustedID, maxInboxAttempts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimInbox(ctx, 100, 45*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT state,permanent_failure FROM inbox_activities WHERE activity_id=$1", exhaustedID).Scan(&state, &permanentFailure); err != nil {
+		t.Fatal(err)
+	}
+	if state != "dead_letter" || permanentFailure {
+		t.Fatalf("exhausted transient inbox state=%q permanent_failure=%v, want dead_letter/false", state, permanentFailure)
+	}
+	if err := s.RetryInbox(ctx, exhaustedID); err != nil {
+		t.Fatalf("exhausted transient inbox item should be retryable: %v", err)
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT state FROM inbox_activities WHERE activity_id=$1", exhaustedID).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "retry" {
+		t.Fatalf("requeued exhausted transient inbox state=%q, want retry", state)
 	}
 }
 
