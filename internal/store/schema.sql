@@ -36,6 +36,10 @@ ALTER TABLE inbox_activities ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL 
 ALTER TABLE inbox_activities ADD COLUMN IF NOT EXISTS available_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 ALTER TABLE inbox_activities ADD COLUMN IF NOT EXISTS lease_token TEXT;
 ALTER TABLE inbox_activities ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+-- Existing dead letters predate the retryability marker; fail closed and do
+-- not make historical permanent rejections retryable by default.
+ALTER TABLE inbox_activities ADD COLUMN IF NOT EXISTS permanent_failure BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE inbox_activities ALTER COLUMN permanent_failure SET DEFAULT FALSE;
 ALTER TABLE inbox_activities DROP CONSTRAINT IF EXISTS inbox_activities_state_check;
 ALTER TABLE inbox_activities ADD CONSTRAINT inbox_activities_state_check
     CHECK (state IN ('accepted','processing','retry','processed','rejected','dead_letter'));
