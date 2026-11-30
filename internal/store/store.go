@@ -268,10 +268,10 @@ func (s *Store) EnqueueOutboxForLocalActor(ctx context.Context, activityID, acto
 		return 0, err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, \`INSERT INTO outbox_activities (activity_id,actor_uri,payload)
+	result, err := tx.ExecContext(ctx, `INSERT INTO outbox_activities (activity_id,actor_uri,payload)
 		VALUES ($1,$2,$3::jsonb)
 		ON CONFLICT (activity_id) DO UPDATE SET activity_id=EXCLUDED.activity_id
-		WHERE outbox_activities.actor_uri=EXCLUDED.actor_uri AND outbox_activities.payload=EXCLUDED.payload\`,
+		WHERE outbox_activities.actor_uri=EXCLUDED.actor_uri AND outbox_activities.payload=EXCLUDED.payload`,
 		activityID, actorURI, string(payload))
 	if err != nil {
 		return 0, fmt.Errorf("persist outbox activity: %w", err)
@@ -280,12 +280,12 @@ func (s *Store) EnqueueOutboxForLocalActor(ctx context.Context, activityID, acto
 		return 0, errors.New("activity ID already exists with different actor or payload")
 	}
 
-	rows, err := tx.QueryContext(ctx, \`
+	rows, err := tx.QueryContext(ctx, `
 		SELECT DISTINCT COALESCE(NULLIF(ra.shared_inbox_url, ''), ra.inbox_url)
 		FROM remote_followers rf
 		JOIN remote_actors ra ON ra.actor_uri=rf.remote_actor_uri
 		WHERE rf.local_user_id=$1
-		ORDER BY 1\`, localUserID)
+		ORDER BY 1`, localUserID)
 	if err != nil {
 		return 0, fmt.Errorf("snapshot remote follower inboxes: %w", err)
 	}
@@ -314,8 +314,8 @@ func (s *Store) EnqueueOutboxForLocalActor(ctx context.Context, activityID, acto
 			// prevent valid followers from receiving the activity.
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, \`INSERT INTO delivery_jobs (activity_id,inbox_url)
-			VALUES ($1,$2) ON CONFLICT (activity_id,inbox_url) DO NOTHING\`, activityID, inbox); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_jobs (activity_id,inbox_url)
+			VALUES ($1,$2) ON CONFLICT (activity_id,inbox_url) DO NOTHING`, activityID, inbox); err != nil {
 			return 0, fmt.Errorf("enqueue remote delivery: %w", err)
 		}
 		queued++
