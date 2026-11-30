@@ -268,16 +268,31 @@ func (s *Store) EnqueueOutboxForLocalActor(ctx context.Context, activityID, acto
 		return 0, err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `INSERT INTO outbox_activities (activity_id,actor_uri,payload)
+	var insertedID string
+	insertErr := tx.QueryRowContext(ctx, `INSERT INTO outbox_activities (activity_id,actor_uri,payload)
 		VALUES ($1,$2,$3::jsonb)
-		ON CONFLICT (activity_id) DO UPDATE SET activity_id=EXCLUDED.activity_id
-		WHERE outbox_activities.actor_uri=EXCLUDED.actor_uri AND outbox_activities.payload=EXCLUDED.payload`,
-		activityID, actorURI, string(payload))
-	if err != nil {
-		return 0, fmt.Errorf("persist outbox activity: %w", err)
+		ON CONFLICT (activity_id) DO NOTHING
+		RETURNING activity_id`, activityID, actorURI, string(payload)).Scan(&insertedID)
+	if errors.Is(insertErr, sql.ErrNoRows) {
+		var existingActor string
+		var existingPayload []byte
+		if err := tx.QueryRowContext(ctx, `SELECT actor_uri,payload FROM outbox_activities WHERE activity_id=$1`, activityID).Scan(&existingActor,&existingPayload); err != nil {
+			return 0, fmt.Errorf("verify duplicate outbox activity: %w", err)
+		}
+		if existingActor != actorURI || !jsonEquivalent(existingPayload,payload) {
+			return 0, errors.New("activity ID already exists with different actor or payload")
+		}
+		var existingCount int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM delivery_jobs WHERE activity_id=$1`,activityID).Scan(&existingCount); err != nil {
+			return 0, fmt.Errorf("count existing remote deliveries: %w",err)
+		}
+		if err := tx.Commit(); err != nil {
+			return 0, fmt.Errorf("commit idempotent federation replay: %w",err)
+		}
+		return existingCount,nil
 	}
-	if affected, rowsErr := result.RowsAffected(); rowsErr != nil || affected != 1 {
-		return 0, errors.New("activity ID already exists with different actor or payload")
+	if insertErr != nil {
+		return 0, fmt.Errorf("persist outbox activity: %w", insertErr)
 	}
 
 	rows, err := tx.QueryContext(ctx, `
