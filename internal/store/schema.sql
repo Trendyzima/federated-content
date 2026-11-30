@@ -127,3 +127,16 @@ CREATE TABLE IF NOT EXISTS remote_object_tombstones (
     deleted_at TIMESTAMPTZ NOT NULL,
     activity_id TEXT NOT NULL UNIQUE
 );
+
+
+CREATE TABLE IF NOT EXISTS federation_recovery_audit (
+    id BIGSERIAL PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('delivery','inbox')),
+    target_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('retry')),
+    attempts_before INTEGER NOT NULL CHECK (attempts_before >= 0),
+    requested_by TEXT NOT NULL DEFAULT 'backend-internal',
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS federation_recovery_audit_requested_idx
+    ON federation_recovery_audit (requested_at DESC, id DESC);
