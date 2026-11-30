@@ -98,19 +98,19 @@ func (s *Server) enqueueAuthorizedActivity(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusServiceUnavailable, "actor_key_unavailable", "The local federation signing identity is unavailable")
 		return
 	}
-	inboxes, err := s.state.RemoteFollowerInboxes(ctx, profile.UserID, 1000)
+	recipientCount, err := s.state.EnqueueOutboxForLocalActor(ctx, input.ActivityID, actor.ActorURI, profile.UserID, input.Activity)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "recipient_lookup_failed", "Federation recipients could not be loaded")
-		return
-	}
-	if err := s.state.EnqueueOutbox(ctx, input.ActivityID, actor.ActorURI, input.Activity, inboxes); err != nil {
-		writeError(w, http.StatusConflict, "activity_enqueue_conflict", "The activity could not be accepted idempotently")
+		if strings.Contains(err.Error(), "already exists with different actor or payload") {
+			writeError(w, http.StatusConflict, "activity_enqueue_conflict", "The activity could not be accepted idempotently")
+		} else {
+			writeError(w, http.StatusServiceUnavailable, "recipient_enqueue_failed", "The activity and its complete recipient fan-out could not be durably committed")
+		}
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"ok":         true,
-		"data":       map[string]any{"activity_id": input.ActivityID, "recipient_count": len(inboxes), "accepted": true},
+		"data":       map[string]any{"activity_id": input.ActivityID, "recipient_count": recipientCount, "accepted": true},
 		"error":      nil,
 		"request_id": internalRequestID(r),
 	})
