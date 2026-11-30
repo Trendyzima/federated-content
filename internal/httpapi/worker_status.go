@@ -1,14 +1,13 @@
 package httpapi
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
-	"database/sql"
 	"strings"
-
 )
 
 func (s *Server) internalWorkerStatus(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +38,6 @@ func (s *Server) internalWorkerStatus(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 }
-
 
 // internalDeadLetters exposes redacted recovery metadata to the Backend only.
 func (s *Server) internalDeadLetters(w http.ResponseWriter, r *http.Request) {
