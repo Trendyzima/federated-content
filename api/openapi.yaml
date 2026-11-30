@@ -7,7 +7,7 @@ info:
     does not imply production public exposure or worker activation; those remain gated by
     interoperability, security, operational recovery and explicit deployment approval.
 servers:
-  - url: https://federation.testagram.site
+  - url: https://testagram.site
 security: []
 paths:
   /healthz:
