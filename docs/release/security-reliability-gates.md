@@ -27,6 +27,8 @@ This checklist is the release boundary for public ActivityPub federation. A gree
 
 ## Hard security invariants
 
+8. Local consent must be revalidated against Backend immediately before every outbound delivery; queued work is dead-lettered when the actor opts out, is suspended/deleted, or its canonical handle changes, and is deferred (not sent) while Backend eligibility cannot be checked.
+
 1. Backend owns local account identity, blocks, privacy, moderation and permission to federate. Federation must never infer consent from a client payload.
 2. Every inbound activity must have a valid HTTPS actor ID equal to the owner of the verified signing key.
 3. The signed request must cover request-target, host, date and digest. Ambiguous duplicate signature, Date or Digest headers are rejected.
