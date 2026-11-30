@@ -276,20 +276,20 @@ func (s *Store) EnqueueOutboxForLocalActor(ctx context.Context, activityID, acto
 	if errors.Is(insertErr, sql.ErrNoRows) {
 		var existingActor string
 		var existingPayload []byte
-		if err := tx.QueryRowContext(ctx, `SELECT actor_uri,payload FROM outbox_activities WHERE activity_id=$1`, activityID).Scan(&existingActor,&existingPayload); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT actor_uri,payload FROM outbox_activities WHERE activity_id=$1`, activityID).Scan(&existingActor, &existingPayload); err != nil {
 			return 0, fmt.Errorf("verify duplicate outbox activity: %w", err)
 		}
-		if existingActor != actorURI || !jsonEquivalent(existingPayload,payload) {
+		if existingActor != actorURI || !jsonEquivalent(existingPayload, payload) {
 			return 0, errors.New("activity ID already exists with different actor or payload")
 		}
 		var existingCount int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM delivery_jobs WHERE activity_id=$1`,activityID).Scan(&existingCount); err != nil {
-			return 0, fmt.Errorf("count existing remote deliveries: %w",err)
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM delivery_jobs WHERE activity_id=$1`, activityID).Scan(&existingCount); err != nil {
+			return 0, fmt.Errorf("count existing remote deliveries: %w", err)
 		}
 		if err := tx.Commit(); err != nil {
-			return 0, fmt.Errorf("commit idempotent federation replay: %w",err)
+			return 0, fmt.Errorf("commit idempotent federation replay: %w", err)
 		}
-		return existingCount,nil
+		return existingCount, nil
 	}
 	if insertErr != nil {
 		return 0, fmt.Errorf("persist outbox activity: %w", insertErr)
