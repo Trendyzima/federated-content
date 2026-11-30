@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"io"
+	"os"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/Trendyzima/federated-content/internal/backend"
 	"github.com/Trendyzima/federated-content/internal/config"
+	"github.com/Trendyzima/federated-content/internal/store"
 )
 
 func testServer() http.Handler {
@@ -21,7 +24,7 @@ func testServer() http.Handler {
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
-func TestInternalWorkerStatusRequiresIngressCredentialAndReportsConfiguredWorkers(t *testing.T) {
+func TestInternalWorkerStatusRequiresIngressCredentialAndFailsClosedWithoutStore(t *testing.T) {
 	const token = "test-federation-ingress-token-with-at-least-32-characters"
 	cfg := config.Config{
 		FederationIngressToken: token,
@@ -41,10 +44,40 @@ func TestInternalWorkerStatusRequiresIngressCredentialAndReportsConfiguredWorker
 	req := httptest.NewRequest(http.MethodGet, "/internal/v1/worker-status", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 with the Backend ingress bearer, got %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when recovery store is unavailable, got %d %s", rec.Code, rec.Body.String())
 	}
-	for _, expected := range []string{`"delivery_worker":true`, `"inbox_worker":true`, `"inbox_accept":true`} {
+}
+
+func TestInternalWorkerStatusReportsCountsWhenStoreAvailable(t *testing.T) {
+	dsn := os.Getenv("FEDERATION_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("FEDERATION_TEST_DATABASE_URL is not configured")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	state, err := store.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = state.Close() })
+
+	const token = "test-federation-ingress-token-with-at-least-32-characters"
+	cfg := config.Config{
+		FederationIngressToken: token,
+		DeliveryWorkerEnabled:  true,
+		InboxWorkerEnabled:     true,
+		InboxAcceptEnabled:     true,
+	}
+	handler := NewWithRuntime(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), state, nil)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/internal/v1/worker-status", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with Backend ingress bearer and configured store, got %d %s", rec.Code, rec.Body.String())
+	}
+	for _, expected := range []string{`"delivery_worker":true`, `"inbox_worker":true`, `"inbox_accept":true`, `"dead_letters":`} {
 		if !strings.Contains(rec.Body.String(), expected) {
 			t.Fatalf("worker status omitted %s: %s", expected, rec.Body.String())
 		}
