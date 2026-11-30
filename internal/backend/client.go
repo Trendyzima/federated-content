@@ -223,8 +223,14 @@ func (c *Client) resolveActorPath(ctx context.Context, path, expectedHandle stri
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return ActorProfile{}, errors.New("Backend actor lookup returned invalid JSON")
 	}
-	if !envelope.OK || !envelope.Data.FederationEnabled || envelope.Data.UserID == "" || envelope.Data.Handle == "" || (expectedHandle != "" && envelope.Data.Handle != expectedHandle) {
-		return ActorProfile{}, errors.New("Backend actor lookup returned an invalid or ineligible profile")
+	if !envelope.OK {
+		return ActorProfile{}, errors.New("Backend actor lookup returned an invalid envelope")
+	}
+	if !envelope.Data.FederationEnabled {
+		return ActorProfile{}, ErrActorNotFound
+	}
+	if envelope.Data.UserID == "" || envelope.Data.Handle == "" || (expectedHandle != "" && envelope.Data.Handle != expectedHandle) {
+		return ActorProfile{}, errors.New("Backend actor lookup returned an invalid or mismatched profile")
 	}
 	return envelope.Data, nil
 }
