@@ -255,6 +255,111 @@ func (s *Store) EnqueueOutbox(ctx context.Context, activityID, actorURI string, 
 	return tx.Commit()
 }
 
+// EnqueueOutboxForLocalActor snapshots every currently authorized remote inbox
+// for a Backend-verified local actor and persists all delivery jobs atomically.
+// Unlike the legacy bounded lookup, it cannot silently truncate at 1,000 inboxes.
+func (s *Store) EnqueueOutboxForLocalActor(ctx context.Context, activityID, actorURI, localUserID string, payload []byte) (int, error) {
+	activityID, actorURI, localUserID = strings.TrimSpace(activityID), strings.TrimSpace(actorURI), strings.TrimSpace(localUserID)
+	if activityID == "" || actorURI == "" || localUserID == "" || len(localUserID) > 128 || !json.Valid(payload) {
+		return 0, errors.New("invalid actor outbox request")
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var insertedID string
+	insertErr := tx.QueryRowContext(ctx, `INSERT INTO outbox_activities (activity_id,actor_uri,payload)
+		VALUES ($1,$2,$3::jsonb)
+		ON CONFLICT (activity_id) DO NOTHING
+		RETURNING activity_id`, activityID, actorURI, string(payload)).Scan(&insertedID)
+	if errors.Is(insertErr, sql.ErrNoRows) {
+		var existingActor string
+		var existingPayload []byte
+		if err := tx.QueryRowContext(ctx, `SELECT actor_uri,payload FROM outbox_activities WHERE activity_id=$1`, activityID).Scan(&existingActor, &existingPayload); err != nil {
+			return 0, fmt.Errorf("verify duplicate outbox activity: %w", err)
+		}
+		if existingActor != actorURI || !jsonEquivalent(existingPayload, payload) {
+			return 0, errors.New("activity ID already exists with different actor or payload")
+		}
+		var existingCount int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM delivery_jobs WHERE activity_id=$1`, activityID).Scan(&existingCount); err != nil {
+			return 0, fmt.Errorf("count existing remote deliveries: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return 0, fmt.Errorf("commit idempotent federation replay: %w", err)
+		}
+		return existingCount, nil
+	}
+	if insertErr != nil {
+		return 0, fmt.Errorf("persist outbox activity: %w", insertErr)
+	}
+
+	queued := 0
+	const fanoutPageSize = 500
+	afterInbox := ""
+	for {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT DISTINCT COALESCE(NULLIF(ra.shared_inbox_url, ''), ra.inbox_url, '')
+			FROM remote_followers rf
+			JOIN remote_actors ra ON ra.actor_uri=rf.remote_actor_uri
+			WHERE rf.local_user_id=$1
+			  AND COALESCE(NULLIF(ra.shared_inbox_url, ''), ra.inbox_url, '') > $2
+			ORDER BY 1
+			LIMIT $3`, localUserID, afterInbox, fanoutPageSize)
+		if err != nil {
+			return 0, fmt.Errorf("snapshot remote follower inbox page: %w", err)
+		}
+		page := make([]string, 0, fanoutPageSize)
+		for rows.Next() {
+			var inbox string
+			if err := rows.Scan(&inbox); err != nil {
+				rows.Close()
+				return 0, fmt.Errorf("read remote follower inbox page: %w", err)
+			}
+			page = append(page, inbox)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("read remote follower inbox page: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return 0, fmt.Errorf("close remote follower inbox page: %w", err)
+		}
+		if len(page) == 0 {
+			break
+		}
+
+		for _, inbox := range page {
+			afterInbox = inbox
+			inbox = strings.TrimSpace(inbox)
+			if inbox == "" || validateStoredInboxURL(inbox) != nil {
+				// Invalid legacy endpoints are never delivered to. They do not
+				// prevent valid followers from receiving the activity.
+				continue
+			}
+			tag, err := tx.ExecContext(ctx, `INSERT INTO delivery_jobs (activity_id,inbox_url)
+				VALUES ($1,$2) ON CONFLICT (activity_id,inbox_url) DO NOTHING`, activityID, inbox)
+			if err != nil {
+				return 0, fmt.Errorf("enqueue remote delivery: %w", err)
+			}
+			affected, err := tag.RowsAffected()
+			if err != nil {
+				return 0, fmt.Errorf("count enqueued remote delivery: %w", err)
+			}
+			queued += int(affected)
+		}
+		if len(page) < fanoutPageSize {
+			break
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit complete federation fan-out: %w", err)
+	}
+	return queued, nil
+}
+
 func (s *Store) ListOutbox(ctx context.Context, actorURI string, limit int) ([]json.RawMessage, int, error) {
 	if actorURI == "" || limit < 1 || limit > 100 {
 		return nil, 0, errors.New("invalid outbox query")

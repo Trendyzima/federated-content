@@ -329,3 +329,84 @@ func TestRemoteFollowerInboxPaginationIsStableAndDeduplicated(t *testing.T) {
 		t.Fatal("unsafe persisted inbox URL was returned for delivery")
 	}
 }
+
+func TestEnqueueOutboxForLocalActorFansOutAllFollowersAtomically(t *testing.T) {
+	s := integrationStore(t)
+	ctx := context.Background()
+	userID := fmt.Sprintf("outbox_fanout_%d", time.Now().UnixNano())
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	const actors = 1003
+	for i := 0; i < actors; i++ {
+		actorURI := fmt.Sprintf("https://fanout-%04d.example/users/actor", i)
+		inbox := fmt.Sprintf("https://fanout-%04d.example/inbox", i)
+		shared := ""
+		if i < 2 {
+			shared = "https://fanout-shared.example/inbox"
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO remote_actors
+			(actor_uri,public_key_id,public_key_pem,inbox_url,shared_inbox_url)
+			VALUES ($1,$2,'test-key',$3,$4)`,
+			actorURI, actorURI+"#main-key", inbox, shared); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO remote_followers(local_user_id,remote_actor_uri)
+			VALUES ($1,$2)`, userID, actorURI); err != nil {
+			t.Fatal(err)
+		}
+	}
+	invalidActor := "https://invalid-fanout.example/users/actor"
+	if _, err := tx.ExecContext(ctx, `INSERT INTO remote_actors
+		(actor_uri,public_key_id,public_key_pem,inbox_url)
+		VALUES ($1,$2,'test-key','http://invalid-fanout.example/inbox')`,
+		invalidActor, invalidActor+"#main-key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO remote_followers(local_user_id,remote_actor_uri)
+		VALUES ($1,$2)`, userID, invalidActor); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	activityID := fmt.Sprintf("https://federation.testagram.site/activities/fanout-%d", time.Now().UnixNano())
+	payload := []byte(fmt.Sprintf(`{"id":%q,"type":"Create"}`, activityID))
+	count, err := s.EnqueueOutboxForLocalActor(ctx, activityID, "https://federation.testagram.site/users/"+userID, userID, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 1002 {
+		t.Fatalf("recipient count=%d, want 1002 distinct safe inboxes", count)
+	}
+	var persisted int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM delivery_jobs WHERE activity_id=$1", activityID).Scan(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted != 1002 {
+		t.Fatalf("persisted delivery count=%d, want 1002", persisted)
+	}
+
+	replayed, err := s.EnqueueOutboxForLocalActor(ctx, activityID, "https://federation.testagram.site/users/"+userID, userID, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayed != 1002 {
+		t.Fatalf("idempotent replay recipient count=%d, want existing count 1002", replayed)
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM delivery_jobs WHERE activity_id=$1", activityID).Scan(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted != 1002 {
+		t.Fatalf("idempotent replay duplicated deliveries: count=%d", persisted)
+	}
+
+	conflicting := []byte(fmt.Sprintf(`{"id":%q,"type":"Like"}`, activityID))
+	if _, err := s.EnqueueOutboxForLocalActor(ctx, activityID, "https://federation.testagram.site/users/"+userID, userID, conflicting); err == nil {
+		t.Fatal("same ActivityPub ID with a different payload must be rejected")
+	}
+}
