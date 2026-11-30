@@ -249,7 +249,9 @@ func TestResolveActorMapsCanonicalFederationOptOutToNotFound(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := New(server.URL, strings.Repeat("t", 40), server.Client())
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := client.ResolveActorByID(context.Background(), "user_123"); !errors.Is(err, ErrActorNotFound) {
 		t.Fatalf("disabled actor error = %v, want ErrActorNotFound", err)
 	}
