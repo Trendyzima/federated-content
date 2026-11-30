@@ -541,6 +541,7 @@ type DeadLetter struct {
 	RecipientUsername string    `json:"recipient_username,omitempty"`
 	ActivityType      string    `json:"activity_type,omitempty"`
 	Attempts          int       `json:"attempts"`
+	PermanentFailure  bool      `json:"permanent_failure,omitempty"`
 	LastError         string    `json:"last_error"`
 	CreatedAt         time.Time `json:"created_at"`
 }
@@ -557,7 +558,7 @@ func (s *Store) ListDeadLetters(ctx context.Context, kind string, limit int) ([]
 			FROM delivery_jobs d JOIN outbox_activities o ON o.activity_id=d.activity_id
 			WHERE d.state='dead_letter' ORDER BY d.created_at,d.id LIMIT $1`, limit)
 	case "inbox":
-		rows, err = s.db.QueryContext(ctx, `SELECT activity_id,actor_uri,recipient_username,activity_type,attempts,last_error,received_at
+		rows, err = s.db.QueryContext(ctx, `SELECT activity_id,actor_uri,recipient_username,activity_type,attempts,permanent_failure,last_error,received_at
 			FROM inbox_activities WHERE state='dead_letter'
 			ORDER BY received_at,activity_id LIMIT $1`, limit)
 	default:
@@ -576,7 +577,7 @@ func (s *Store) ListDeadLetters(ctx context.Context, kind string, limit int) ([]
 				return nil, fmt.Errorf("scan federation delivery dead letter: %w", err)
 			}
 		} else {
-			if err := rows.Scan(&item.ActivityID, &item.ActorURI, &item.RecipientUsername, &item.ActivityType, &item.Attempts, &item.LastError, &item.CreatedAt); err != nil {
+			if err := rows.Scan(&item.ActivityID, &item.ActorURI, &item.RecipientUsername, &item.ActivityType, &item.Attempts, &item.PermanentFailure, &item.LastError, &item.CreatedAt); err != nil {
 				return nil, fmt.Errorf("scan federation inbox dead letter: %w", err)
 			}
 		}
@@ -640,7 +641,7 @@ func (s *Store) RetryInbox(ctx context.Context, activityID string) error {
 	}
 	defer tx.Rollback()
 	var attempts int
-	if err := tx.QueryRowContext(ctx, "SELECT attempts FROM inbox_activities WHERE activity_id=$1 AND state='dead_letter' FOR UPDATE", activityID).Scan(&attempts); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT attempts FROM inbox_activities WHERE activity_id=$1 AND state='dead_letter' AND permanent_failure=FALSE FOR UPDATE", activityID).Scan(&attempts); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return sql.ErrNoRows
 		}
@@ -648,8 +649,8 @@ func (s *Store) RetryInbox(ctx context.Context, activityID string) error {
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE inbox_activities
 		SET state='retry',attempts=0,available_at=NOW(),lease_token=NULL,lease_until=NULL,
-		    processed_at=NULL,last_error=''
-		WHERE activity_id=$1 AND state='dead_letter'`, activityID)
+		    processed_at=NULL,last_error='',permanent_failure=FALSE
+		WHERE activity_id=$1 AND state='dead_letter' AND permanent_failure=FALSE`, activityID)
 	if err != nil {
 		return fmt.Errorf("requeue federation inbox dead letter: %w", err)
 	}
