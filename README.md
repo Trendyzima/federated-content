@@ -74,15 +74,15 @@ This branch implements the durable ActivityPub identity and signed-ingress found
 
 **This is not yet a complete or production-ready federation service.** The following work remains before public federation can be enabled:
 
-1. Start and supervise the durable inbox processor; apply Follow/Undo and supported Create/Update/Delete/Like/Announce activities to Backend through authenticated, idempotent private APIs.
-2. Poll Backend's transactional federation outbox with a durable cursor; recover safely after restarts and handle pagination.
-3. Connect a producer to the outbound delivery queue and operationalize the signed delivery worker. The worker implementation is opt-in and remains disabled by default until Follow/Undo processing, follower fan-out and outbox event production are ready.
-4. Build follower fan-out and recipient deduplication, with bounded concurrency and backpressure.
-5. Complete remote post projection and local canonical visibility/authorization checks.
+1. Run the existing leased inbox processor only in isolated staging after signed-ingress, replay, consent and Backend callback acceptance. Follow/Undo update the canonical Backend relationship; Create/Update/Delete are persisted as separately namespaced remote-object projections. Like/Announce remain quarantined until their projection and authorization contracts are implemented.
+2. Preserve the single publisher direction: Backend commits its transactional outbox and pushes each authorized activity to Federation `POST /internal/v1/activities`; Federation durably enqueues delivery rows before returning HTTP 202. There is no Federation outbox poller or outbox cursor.
+3. Exercise the existing Backend activity producer and signed delivery worker together in staging, including successful delivery, duplicate delivery, transient retry, permanent rejection and dead-letter replay. The worker remains disabled by default.
+4. Extend the current bounded follower fan-out (maximum 1,000 distinct inboxes per activity) to cursor-paginated batches with bounded concurrency, backpressure and recipient deduplication before large-scale public release.
+5. Complete cross-service tests proving remote-object pagination and viewer-specific visibility, blocks, moderation and deletion are rechecked by Backend before remote projections reach a feed.
 6. Add end-to-end tests across Backend, Federation and Data Centre, plus Mastodon/GoToSocial interoperability and load tests.
 7. Finish public domain routing, TLS, observability, operational recovery and production rollout controls.
 
-The database stores accepted inbox activities, remote-object projections and delivery jobs. The signed delivery worker and Backend outbox poller consume Backend's transactional outbox, recheck current Backend consent, durably create ActivityPub activities, fan out to remote follower inboxes and quarantine permanent poison events before advancing the cursor. The signed inbox processor uses leases, crash recovery, exponential retry and dead-letter quarantine. It rechecks local federation consent, applies Follow/Undo to Backend, and persists Create/Update/Delete remote-object projections for Backend-authorized reads. Like/Announce and other unsupported inbound activity types remain rejected/quarantined pending their projection contract. The private `GET /internal/v1/worker-status` endpoint reports the four worker/acceptance flags only to callers presenting the separate Backend ingress bearer.
+Backend is the sole transactional outbox publisher. After its local post transaction commits, it sends the versioned, authorized activity to Federation `POST /internal/v1/activities` using the dedicated Backend-to-Federation bearer. Federation rechecks the canonical actor through the private Backend API, creates the ActivityPub activity and recipient delivery rows durably, then returns HTTP 202. The Federation delivery worker consumes those durable rows; it does not poll Backend's outbox. The signed inbox processor uses leases, crash recovery, bounded retries and dead-letter quarantine. It rechecks local federation consent, applies Follow/Undo to Backend, and persists Create/Update/Delete remote-object projections for Backend-authorized reads. Like/Announce and other unsupported inbound activity types remain quarantined pending their projection contract. The private `GET /internal/v1/worker-status` endpoint reports exactly three implemented flags (`delivery_worker`, `inbox_worker`, `inbox_accept`) only to callers presenting the separate Backend ingress bearer.
 
 ## Service contract
 
@@ -142,7 +142,7 @@ For local development, configure `PUBLIC_BASE_URL`, `INSTANCE_DOMAIN`, `FEDERATI
 ## Next milestones
 
 1. Durable inbox processing and Backend activity-application contract.
-2. Backend transactional outbox poller with persistent cursor and replay protection.
+2. Cross-repository acceptance of Backend's push-based transactional publisher and Federation's durable activity-ingress/recipient queue, including idempotent retries and recovery.
 3. Connect the signed delivery worker to the Backend event outbox and remote follower fan-out; add dead-letter inspection/replay.
 4. Remote post projection, pagination and canonical visibility enforcement.
 5. Cross-repository end-to-end, interoperability, security and load tests.
@@ -169,11 +169,7 @@ PostgreSQL and the private Backend integration. This prevents remote peers
 from receiving a successful 202 while signed activities are only accumulating
 in an unprocessed inbox.
 
-Keep inbound acceptance, the inbox worker, the outbound delivery worker and
-the Backend outbox poller disabled until the independent staging peer
-interoperability tests, signature/replay checks, durable processing, follow /
-undo projection, remote-object authorization and dead-letter operations have
-passed. The API contract control plane and static CI do not activate these
+Keep inbound acceptance, the inbox worker and the outbound delivery worker disabled until independent staging peer interoperability tests, signature/replay checks, durable processing, Follow/Undo projection, remote-object authorization and dead-letter operations have passed. The API contract control plane and static CI do not activate these
 flags.
 
 
@@ -183,6 +179,6 @@ The authoritative cross-organ contract is [InstaBox wake/recovery v1](https://gi
 
 - Do not add InstaBox API keys, machine IDs or provider lifecycle calls to Federation.
 - Signed inbox requests are acknowledged with HTTP 202 only after their verified activity and idempotency identity are durably committed. A sleeping/unavailable Backend dependency must not produce a false durable-acceptance response.
-- Outbox polling and remote delivery preserve the exact activity/delivery ID, cursor, lease, bounded retry state and dead-letter record across process restarts. A retry must not create a second ActivityPub activity or advance a cursor past uncommitted work.
+- Backend's push publisher preserves the exact activity ID across retries; Federation's durable delivery queue preserves delivery IDs, leases, bounded retry state and dead-letter records across process restarts. A retry must not create a second ActivityPub activity or lose an accepted delivery.
 - Keep private Backend readiness distinct from Federation process liveness. A ready Federation process does not imply Backend/PostgreSQL readiness; a failed private dependency remains a retryable, fail-closed condition.
-- Keep inbox/outbox and delivery workers disabled until their separate signature, consent, replay, durability, interoperability and live cold-start gates pass. The shared wake contract does not itself enable public federation.
+- Keep inbound inbox acceptance, the inbox processor and the outbound delivery worker disabled until their separate signature, consent, replay, durability, interoperability and live cold-start gates pass. The shared wake contract does not itself enable public federation.

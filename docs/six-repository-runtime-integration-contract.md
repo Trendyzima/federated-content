@@ -43,7 +43,11 @@ This is the shared communication contract for six runtime repositories plus one 
 ### Backend -> Data Centre
 - Data Centre's platform listener is private (default port 8095). Current implemented routes include health/readiness/metrics, feature-flag configuration, event intake and audit intake.
 - The Data Centre platform service is not a product API and does not own user identity, post visibility, media ownership, quota or retention decisions.
-- The current Backend mainline does not yet have a verified typed Data Centre platform client. Do not claim Backend <-> Data Centre cache, queue, rate-limit or media-placement integration is active until the client, matching routes, authentication and contract tests are implemented together.
+- Backend mainline contains separate typed clients: `internal/platformclient` for the private platform listener (:8095) and `internal/datacentreclient` for the dedicated media lifecycle listener (:8096). They use distinct origins and credentials and must not be conflated.
+- The platform API exposes `GET /healthz`, `GET /readyz`, `GET /metrics`, `POST /v1/config/set`, `GET /v1/config/{key}`, `POST /v1/events` and `POST /v1/audit`. Backend uses `PLATFORM_API_URL` and `PLATFORM_INTERNAL_TOKEN`; native-mail acceptance telemetry is wired, while feature-flag and audit call sites remain workflow-dependent.
+- The media lifecycle API exposes `GET /internal/v1/media/readyz`, upload URL, verify, status, download URL and delete operations under `/internal/v1/media/*`. Backend uses `DATA_CENTRE_MEDIA_API_URL` and `FRESH_DATA_CENTRE_INTERNAL_TOKEN`; B2/R2 provider credentials stay exclusively in Data Centre.
+- Optional identity evidence has its own `/internal/v1/identity-evidence/*` route family and separate `IDENTITY_EVIDENCE_DATA_CENTRE_INTERNAL_TOKEN`. It must never be required for ordinary signup, verification or login.
+- Typed clients and matching routes are source-present. Database-backed platform write/outage coverage and live private-service acceptance remain separate gates. Ordinary media stays gated until authorized B2/R2 provider lifecycle, backup/restore and CDN acceptance pass.
 - Data Centre media placement/replica evidence is not durable until byte count and SHA-256 are independently read back and verified.
 
 ### Backend -> CDN -> object origin
