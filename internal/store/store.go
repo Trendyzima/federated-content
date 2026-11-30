@@ -530,7 +530,6 @@ func (s *Store) RecordOutboxDeadLetter(ctx context.Context, eventID, eventType, 
 	return nil
 }
 
-
 // DeadLetter is a redacted operational view. Activity payloads are deliberately
 // excluded; operators can inspect retry metadata without exposing message bodies.
 type DeadLetter struct {
