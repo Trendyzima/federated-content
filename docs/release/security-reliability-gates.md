@@ -2,6 +2,13 @@
 
 This checklist is the release boundary for public ActivityPub federation. A green unit/CI suite is necessary but is not proof of production interoperability.
 
+## Current cross-service runtime topology
+
+- The canonical public ActivityPub origin is `https://testagram.site`; Backend's edge owns the public route and keeps the G3 Federation path fail-closed until explicit release approval.
+- Backend is the only transactional outbox publisher. It commits an authorized activity locally, then sends it to Federation `POST /internal/v1/activities` with the dedicated Backend-to-Federation bearer.
+- Federation validates the actor through its private Backend client, durably creates the activity and recipient delivery rows, then acknowledges acceptance. Its delivery worker consumes those durable rows; Federation does not poll Backend's outbox and has no outbox-poller flag.
+- The only implemented worker-status switches are `delivery_worker`, `inbox_worker` and `inbox_accept`. All remain disabled by default until the independent staging evidence below is accepted.
+
 ## Current protocol support boundary
 
 | Area | Implemented behavior | Release evidence still required |
