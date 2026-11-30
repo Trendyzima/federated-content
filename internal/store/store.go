@@ -255,6 +255,77 @@ func (s *Store) EnqueueOutbox(ctx context.Context, activityID, actorURI string, 
 	return tx.Commit()
 }
 
+// EnqueueOutboxForLocalActor snapshots every currently authorized remote inbox
+// for a Backend-verified local actor and persists all delivery jobs atomically.
+// Unlike the legacy bounded lookup, it cannot silently truncate at 1,000 inboxes.
+func (s *Store) EnqueueOutboxForLocalActor(ctx context.Context, activityID, actorURI, localUserID string, payload []byte) (int, error) {
+	activityID, actorURI, localUserID = strings.TrimSpace(activityID), strings.TrimSpace(actorURI), strings.TrimSpace(localUserID)
+	if activityID == "" || actorURI == "" || localUserID == "" || len(localUserID) > 128 || !json.Valid(payload) {
+		return 0, errors.New("invalid actor outbox request")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, \`INSERT INTO outbox_activities (activity_id,actor_uri,payload)
+		VALUES ($1,$2,$3::jsonb)
+		ON CONFLICT (activity_id) DO UPDATE SET activity_id=EXCLUDED.activity_id
+		WHERE outbox_activities.actor_uri=EXCLUDED.actor_uri AND outbox_activities.payload=EXCLUDED.payload\`,
+		activityID, actorURI, string(payload))
+	if err != nil {
+		return 0, fmt.Errorf("persist outbox activity: %w", err)
+	}
+	if affected, rowsErr := result.RowsAffected(); rowsErr != nil || affected != 1 {
+		return 0, errors.New("activity ID already exists with different actor or payload")
+	}
+
+	rows, err := tx.QueryContext(ctx, \`
+		SELECT DISTINCT COALESCE(NULLIF(ra.shared_inbox_url, ''), ra.inbox_url)
+		FROM remote_followers rf
+		JOIN remote_actors ra ON ra.actor_uri=rf.remote_actor_uri
+		WHERE rf.local_user_id=$1
+		ORDER BY 1\`, localUserID)
+	if err != nil {
+		return 0, fmt.Errorf("snapshot remote follower inboxes: %w", err)
+	}
+	inboxes := make([]string, 0, 128)
+	for rows.Next() {
+		var inbox string
+		if err := rows.Scan(&inbox); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("read remote follower inbox: %w", err)
+		}
+		inboxes = append(inboxes, inbox)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, fmt.Errorf("read remote follower inboxes: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, fmt.Errorf("close remote follower inbox snapshot: %w", err)
+	}
+
+	queued := 0
+	for _, inbox := range inboxes {
+		inbox = strings.TrimSpace(inbox)
+		if inbox == "" || validateStoredInboxURL(inbox) != nil {
+			// Invalid legacy endpoints are never delivered to. They do not
+			// prevent valid followers from receiving the activity.
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, \`INSERT INTO delivery_jobs (activity_id,inbox_url)
+			VALUES ($1,$2) ON CONFLICT (activity_id,inbox_url) DO NOTHING\`, activityID, inbox); err != nil {
+			return 0, fmt.Errorf("enqueue remote delivery: %w", err)
+		}
+		queued++
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit complete federation fan-out: %w", err)
+	}
+	return queued, nil
+}
+
 func (s *Store) ListOutbox(ctx context.Context, actorURI string, limit int) ([]json.RawMessage, int, error) {
 	if actorURI == "" || limit < 1 || limit > 100 {
 		return nil, 0, errors.New("invalid outbox query")
