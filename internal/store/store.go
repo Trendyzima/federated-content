@@ -534,16 +534,16 @@ func (s *Store) RecordOutboxDeadLetter(ctx context.Context, eventID, eventType, 
 // DeadLetter is a redacted operational view. Activity payloads are deliberately
 // excluded; operators can inspect retry metadata without exposing message bodies.
 type DeadLetter struct {
-	Kind              string
-	DeliveryID        int64
-	ActivityID        string
-	ActorURI          string
-	InboxURL          string
-	RecipientUsername string
-	ActivityType      string
-	Attempts          int
-	LastError         string
-	CreatedAt         time.Time
+	Kind              string    `json:"kind"`
+	DeliveryID        int64     `json:"delivery_id,omitempty"`
+	ActivityID        string    `json:"activity_id"`
+	ActorURI          string    `json:"actor_uri"`
+	InboxURL          string    `json:"inbox_url,omitempty"`
+	RecipientUsername string    `json:"recipient_username,omitempty"`
+	ActivityType      string    `json:"activity_type,omitempty"`
+	Attempts          int       `json:"attempts"`
+	LastError         string    `json:"last_error"`
+	CreatedAt         time.Time `json:"created_at"`
 }
 
 func (s *Store) ListDeadLetters(ctx context.Context, kind string, limit int) ([]DeadLetter, error) {
