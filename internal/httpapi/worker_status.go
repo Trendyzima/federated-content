@@ -53,6 +53,10 @@ func (s *Server) internalDeadLetters(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+		if kind != "delivery" && kind != "inbox" {
+			writeError(w, http.StatusBadRequest, "invalid_dead_letter_kind", "kind must be delivery or inbox")
+			return
+		}
 		limit := 25
 		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
 			value, err := strconv.Atoi(raw)
@@ -64,10 +68,6 @@ func (s *Server) internalDeadLetters(w http.ResponseWriter, r *http.Request) {
 		}
 		items, err := s.state.ListDeadLetters(r.Context(), kind, limit)
 		if err != nil {
-			if strings.Contains(err.Error(), "kind must be") {
-				writeError(w, http.StatusBadRequest, "invalid_dead_letter_kind", "kind must be delivery or inbox")
-				return
-			}
 			writeError(w, http.StatusServiceUnavailable, "dead_letter_list_unavailable", "Federation dead letters could not be listed")
 			return
 		}
