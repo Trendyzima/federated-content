@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -166,24 +167,36 @@ func TestDeliveryWorkerDeadLettersQueuedActivityAfterBackendOptOut(t *testing.T)
 	state, _, worker, eligibility := newDeliveryFixture(t, http.StatusAccepted)
 	eligibility.profile.FederationEnabled = false
 	count, err := worker.ProcessBatch(context.Background())
-	if count != 1 || err == nil { t.Fatalf("ProcessBatch count=%d err=%v, want ineligible delivery failure", count, err) }
-	if len(state.acked) != 0 || len(state.failed) != 1 || !state.failed[0].permanent { t.Fatalf("opted-out actor's queued delivery was not stopped permanently: acked=%v failed=%+v", state.acked, state.failed) }
+	if count != 1 || err == nil {
+		t.Fatalf("ProcessBatch count=%d err=%v, want ineligible delivery failure", count, err)
+	}
+	if len(state.acked) != 0 || len(state.failed) != 1 || !state.failed[0].permanent {
+		t.Fatalf("opted-out actor's queued delivery was not stopped permanently: acked=%v failed=%+v", state.acked, state.failed)
+	}
 }
 
 func TestDeliveryWorkerRetriesWhenBackendEligibilityCannotBeChecked(t *testing.T) {
 	state, _, worker, eligibility := newDeliveryFixture(t, http.StatusAccepted)
 	eligibility.err = errors.New("Backend temporarily unavailable")
 	count, err := worker.ProcessBatch(context.Background())
-	if count != 1 || err == nil { t.Fatalf("ProcessBatch count=%d err=%v, want retryable Backend outage", count, err) }
-	if len(state.acked) != 0 || len(state.failed) != 1 || state.failed[0].permanent { t.Fatalf("Backend outage must defer delivery: acked=%v failed=%+v", state.acked, state.failed) }
+	if count != 1 || err == nil {
+		t.Fatalf("ProcessBatch count=%d err=%v, want retryable Backend outage", count, err)
+	}
+	if len(state.acked) != 0 || len(state.failed) != 1 || state.failed[0].permanent {
+		t.Fatalf("Backend outage must defer delivery: acked=%v failed=%+v", state.acked, state.failed)
+	}
 }
 
 func TestDeliveryWorkerStopsWhenCanonicalHandleChanges(t *testing.T) {
 	state, _, worker, eligibility := newDeliveryFixture(t, http.StatusAccepted)
 	eligibility.profile.Handle = "alice_renamed"
 	count, err := worker.ProcessBatch(context.Background())
-	if count != 1 || err == nil { t.Fatalf("ProcessBatch count=%d err=%v, want stale actor rejection", count, err) }
-	if len(state.acked) != 0 || len(state.failed) != 1 || !state.failed[0].permanent { t.Fatalf("stale actor delivery was not stopped: acked=%v failed=%+v", state.acked, state.failed) }
+	if count != 1 || err == nil {
+		t.Fatalf("ProcessBatch count=%d err=%v, want stale actor rejection", count, err)
+	}
+	if len(state.acked) != 0 || len(state.failed) != 1 || !state.failed[0].permanent {
+		t.Fatalf("stale actor delivery was not stopped: acked=%v failed=%+v", state.acked, state.failed)
+	}
 }
 
 func TestValidateInboxURLRejectsUnsafeTargets(t *testing.T) {
