@@ -16,7 +16,8 @@ List responses deliberately omit ActivityPub payloads. They expose only identifi
 
 ## Recovery guarantees
 
-- Only rows in `dead_letter` can be requeued. Permanently rejected inbox activities are not eligible for manual retry.
+- Only exhausted transient inbox dead letters can be requeued. The durable `permanent_failure` marker keeps signature, identity and policy rejections terminal.
+- Existing inbox dead letters created before this marker is installed are conservatively marked non-retryable during the one-time schema upgrade; operators must inspect them rather than risk replaying a permanent rejection.
 - Requeue and append-only recovery audit insertion occur in the same database transaction.
 - Delivery retry resets the attempt counter and lease, then the normal worker rechecks current Backend actor eligibility and validates the inbox URL before sending.
 - Inbox retry resets the attempt counter and lease; the normal worker rechecks local actor eligibility and repeats the durable projection/Backend authorization path.
