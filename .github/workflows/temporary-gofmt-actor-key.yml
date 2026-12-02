@@ -1,0 +1,35 @@
+name: Temporary Go formatting repair for actor-key encryption branch
+
+on:
+  push:
+    branches:
+      - security/encrypt-local-actor-private-keys
+
+permissions:
+  contents: write
+
+jobs:
+  gofmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Format tracked Go sources
+        run: |
+          find . -type f -name '*.go' -not -path './vendor/*' -print0 | xargs -0 gofmt -w
+      - name: Commit formatting repair
+        run: |
+          if git diff --quiet; then
+            echo "Go sources already formatted"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u
+          git commit -m "style(federation): apply gofmt to encrypted actor key changes"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
