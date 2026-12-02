@@ -496,17 +496,19 @@ func TestActorPrivateKeyEncryptionAuthenticatesActorBinding(t *testing.T) {
 	const userID = "actor-user-1"
 	const privatePEM = "test private key material"
 	ciphertext, nonce, err := store.encryptActorPrivateKey(userID, privatePEM)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	got, err := store.decryptActorPrivateKey(userID, ciphertext, nonce)
 	if err != nil || got != privatePEM {
 		t.Fatalf("decrypt actor key got=%q err=%v", got, err)
 	}
-	if _, err := store.decryptActorPrivateKey("different-actor",ciphertext,nonce); err == nil {
+	if _, err := store.decryptActorPrivateKey("different-actor", ciphertext, nonce); err == nil {
 		t.Fatal("ciphertext must not be transferable between actor identities")
 	}
-	tampered := append([]byte(nil),ciphertext...)
+	tampered := append([]byte(nil), ciphertext...)
 	tampered[len(tampered)-1] ^= 0x01
-	if _, err := store.decryptActorPrivateKey(userID,tampered,nonce); err == nil {
+	if _, err := store.decryptActorPrivateKey(userID, tampered, nonce); err == nil {
 		t.Fatal("tampered actor key ciphertext must fail authentication")
 	}
 }
