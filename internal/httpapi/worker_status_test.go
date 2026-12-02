@@ -48,7 +48,6 @@ func TestInternalWorkerStatusRequiresConfiguredStore(t *testing.T) {
 	}
 }
 
-
 func TestPrivateOpenAPITracksDeadLetterRecoveryRoutes(t *testing.T) {
 	spec, err := os.ReadFile("../../docs/internal/openapi/backend-private-v1.yaml")
 	if err != nil {
