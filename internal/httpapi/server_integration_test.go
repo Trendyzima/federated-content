@@ -102,7 +102,7 @@ func TestLocalActorEndpointsRecheckFederationOptIn(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	state, err := store.Open(ctx, dsn)
+	state, err := store.Open(ctx, dsn, integrationActorKeyEncryptionKey)
 	if err != nil {
 		t.Fatal(err)
 	}
