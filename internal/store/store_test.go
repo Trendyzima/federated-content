@@ -58,6 +58,9 @@ func TestDurableActorInboxOutboxAndDeliveryLease(t *testing.T) {
 	if plaintext != "" || len(ciphertext) < 16 || len(nonce) != 12 || keyVersion != 1 {
 		t.Fatalf("actor private key was not encrypted at rest: plaintext=%t ciphertext=%d nonce=%d version=%d", plaintext != "", len(ciphertext), len(nonce), keyVersion)
 	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE local_actors SET private_key_pem='forbidden-plaintext' WHERE local_user_id=$1`, userID); err == nil {
+		t.Fatal("database constraint allowed plaintext to coexist with an encrypted actor key")
+	}
 
 	// Simulate a pre-encryption actor row and prove startup migration converts
 	// it to ciphertext without changing the key used for ActivityPub signatures.
