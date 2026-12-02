@@ -179,7 +179,7 @@ func TestConcurrentOpenSerializesSchemaMigration(t *testing.T) {
 			<-start
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			s, err := Open(ctx, dsn)
+			s, err := Open(ctx, dsn, testActorKeyEncryptionKey)
 			if err != nil {
 				errs <- err
 				return
