@@ -15,27 +15,77 @@ security:
 paths:
   /internal/v1/worker-status:
     get:
-      operationId: inspectFederationWorkerStatus
-      summary: Inspect configured durable Federation workers
-      description: Internal Backend operations probe. Reports configuration only; it does not activate or prove worker health.
+      operationId: getFederationWorkerStatus
+      summary: Read authenticated Federation worker and dead-letter health
       responses:
         '200':
-          description: Worker configuration snapshot
+          description: Worker configuration and durable dead-letter counts.
           content:
             application/json:
-              schema:
-                type: object
-                required: [status, workers]
-                properties:
-                  status: { type: string, const: configured }
-                  workers:
-                    type: object
-                    required: [delivery_worker, inbox_worker, inbox_accept]
-                    properties:
-                      delivery_worker: { type: boolean }
-                      inbox_worker: { type: boolean }
-                      inbox_accept: { type: boolean }
+              schema: { $ref: '#/components/schemas/WorkerStatusResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /internal/v1/dead-letters:
+    get:
+      operationId: listFederationDeadLetters
+      summary: List bounded, redacted Federation dead-letter metadata
+      parameters:
+        - in: query
+          name: kind
+          required: true
+          schema: { type: string, enum: [delivery, inbox] }
+        - in: query
+          name: limit
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Dead-letter page. Inbox entries expose whether the failure is permanent and retry is forbidden.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeadLetterListResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /internal/v1/dead-letters/delivery/retry:
+    post:
+      operationId: retryFederationDeliveryDeadLetter
+      summary: Requeue one outbound delivery dead letter
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RetryDeliveryRequest' }
+      responses:
+        '200':
+          description: Outbound delivery was requeued; the normal worker rechecks actor and inbox eligibility.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RetryDeadLetterResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: No retryable delivery dead letter exists for the supplied ID. }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /internal/v1/dead-letters/inbox/retry:
+    post:
+      operationId: retryFederationInboxDeadLetter
+      summary: Requeue one exhausted transient inbox dead letter
+      description: Permanently rejected inbox activities are terminal and return 404. Historical dead letters without a retryability marker are treated as permanent until manually reviewed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RetryInboxRequest' }
+      responses:
+        '200':
+          description: Retryable inbox activity was requeued for the normal inbox worker.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RetryDeadLetterResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: No retryable inbox dead letter exists for the supplied activity ID. }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /internal/v1/activities:
     post:
       operationId: enqueueAuthorizedActivity
@@ -159,6 +209,72 @@ components:
       required: false
       schema: { type: string, const: "1" }
   schemas:
+    WorkerStatusResponse:
+      type: object
+      additionalProperties: false
+      required: [status, workers, dead_letters]
+      properties:
+        status: { type: string, const: configured }
+        workers:
+          type: object
+          additionalProperties: false
+          required: [delivery_worker, inbox_worker, inbox_accept]
+          properties:
+            delivery_worker: { type: boolean }
+            inbox_worker: { type: boolean }
+            inbox_accept: { type: boolean }
+        dead_letters:
+          type: object
+          additionalProperties: false
+          required: [delivery, inbox]
+          properties:
+            delivery: { type: integer, minimum: 0 }
+            inbox: { type: integer, minimum: 0 }
+    DeadLetterListResponse:
+      type: object
+      additionalProperties: false
+      required: [kind, items, count]
+      properties:
+        kind: { type: string, enum: [delivery, inbox] }
+        count: { type: integer, minimum: 0, maximum: 100 }
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/DeadLetter' }
+    DeadLetter:
+      type: object
+      required: [kind, activity_id, actor_uri, attempts, last_error, created_at]
+      properties:
+        kind: { type: string, enum: [delivery, inbox] }
+        delivery_id: { type: integer, format: int64, minimum: 1 }
+        activity_id: { type: string, format: uri, pattern: '^https://' }
+        actor_uri: { type: string, format: uri, pattern: '^https://' }
+        inbox_url: { type: string, format: uri, pattern: '^https://' }
+        recipient_username: { type: string }
+        activity_type: { type: string }
+        attempts: { type: integer, minimum: 0 }
+        permanent_failure: { type: boolean }
+        last_error: { type: string, maxLength: 1000 }
+        created_at: { type: string, format: date-time }
+    RetryDeliveryRequest:
+      type: object
+      additionalProperties: false
+      required: [delivery_id]
+      properties:
+        delivery_id: { type: integer, format: int64, minimum: 1 }
+    RetryInboxRequest:
+      type: object
+      additionalProperties: false
+      required: [activity_id]
+      properties:
+        activity_id: { type: string, minLength: 1, maxLength: 2048, format: uri, pattern: '^https://' }
+    RetryDeadLetterResponse:
+      type: object
+      additionalProperties: false
+      required: [requeued, activity_id]
+      properties:
+        requeued: { type: boolean, const: true }
+        activity_id: { type: string, format: uri, pattern: '^https://' }
     Envelope:
       type: object
       required: [ok, data, error, request_id]
