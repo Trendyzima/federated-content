@@ -50,11 +50,11 @@ func TestDurableActorInboxOutboxAndDeliveryLease(t *testing.T) {
 	var plaintext string
 	var ciphertext, nonce []byte
 	var keyVersion int16
-	if err := s.db.QueryRowContext(ctx, `SELECT private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version FROM local_actors WHERE local_user_id=$1`, userID).Scan(&plaintext,&ciphertext,&nonce,&keyVersion); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version FROM local_actors WHERE local_user_id=$1`, userID).Scan(&plaintext, &ciphertext, &nonce, &keyVersion); err != nil {
 		t.Fatal(err)
 	}
 	if plaintext != "" || len(ciphertext) < 16 || len(nonce) != 12 || keyVersion != 1 {
-		t.Fatalf("actor private key was not encrypted at rest: plaintext=%t ciphertext=%d nonce=%d version=%d", plaintext!="",len(ciphertext),len(nonce),keyVersion)
+		t.Fatalf("actor private key was not encrypted at rest: plaintext=%t ciphertext=%d nonce=%d version=%d", plaintext != "", len(ciphertext), len(nonce), keyVersion)
 	}
 	activity := []byte("{\"id\":\"https://remote.example/activities/1\",\"type\":\"Follow\",\"actor\":\"https://remote.example/users/a\",\"object\":\"" + actorURI + "\"}")
 	inserted, err := s.StoreInbox(ctx, "https://remote.example/activities/1", "https://remote.example/users/a", first.Username, "Follow", activity)
@@ -458,15 +458,17 @@ func TestEnqueueOutboxForLocalActorFansOutAllFollowersAtomically(t *testing.T) {
 
 func TestActorPrivateKeyEncryptionAuthenticatesActorBinding(t *testing.T) {
 	key, err := base64.StdEncoding.DecodeString(testActorKeyEncryptionKey)
-	if err != nil { t.Fatal(err) }
-	store := &Store{actorKey:key}
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &Store{actorKey: key}
 	const userID = "actor-user-1"
 	const privatePEM = "test private key material"
 	ciphertext, nonce, err := store.encryptActorPrivateKey(userID, privatePEM)
 	if err != nil { t.Fatal(err) }
 	got, err := store.decryptActorPrivateKey(userID, ciphertext, nonce)
 	if err != nil || got != privatePEM {
-		t.Fatalf("decrypt actor key got=%q err=%v",got,err)
+		t.Fatalf("decrypt actor key got=%q err=%v", got, err)
 	}
 	if _, err := store.decryptActorPrivateKey("different-actor",ciphertext,nonce); err == nil {
 		t.Fatal("ciphertext must not be transferable between actor identities")
