@@ -24,7 +24,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='local_actors'::regclass AND conname='local_actors_private_key_envelope_check') THEN
     ALTER TABLE local_actors ADD CONSTRAINT local_actors_private_key_envelope_check
       CHECK (
-        (private_key_version=0 AND private_key_ciphertext IS NULL AND private_key_nonce IS NULL)
+        (private_key_version=0 AND private_key_pem <> '' AND private_key_ciphertext IS NULL AND private_key_nonce IS NULL)
         OR
         (private_key_version=1 AND private_key_ciphertext IS NOT NULL
           AND octet_length(private_key_ciphertext)>=16
