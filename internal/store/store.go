@@ -233,7 +233,9 @@ func (s *Store) encryptActorPrivateKey(userID, privateKeyPEM string) ([]byte, []
 		return nil, nil, err
 	}
 	aead, err := cipher.NewGCM(block)
-	if err != nil { return nil, nil, err }
+	if err != nil {
+		return nil, nil, err
+	}
 	nonce := make([]byte, aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil { return nil, nil, err }
 	ciphertext := aead.Seal(nil, nonce, []byte(privateKeyPEM), []byte(userID))
@@ -246,7 +248,9 @@ func (s *Store) decryptActorPrivateKey(userID string, ciphertext, nonce []byte) 
 		return "", err
 	}
 	aead, err := cipher.NewGCM(block)
-	if err != nil { return "", err }
+	if err != nil {
+		return "", err
+	}
 	if len(nonce) != aead.NonceSize() || len(ciphertext) < aead.Overhead() {
 		return "", errors.New("encrypted local actor key envelope is malformed")
 	}
@@ -283,7 +287,9 @@ func (s *Store) migrateLegacyActorKeys(ctx context.Context) error {
 		rows.Close()
 		return err
 	}
-	if err := rows.Close(); err != nil { return err }
+	if err := rows.Close(); err != nil {
+		return err
+	}
 	for _, item := range pending {
 		ciphertext, nonce, err := s.encryptActorPrivateKey(item.userID, item.pem)
 		if err != nil {
