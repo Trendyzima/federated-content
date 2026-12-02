@@ -26,7 +26,8 @@ BEGIN
       CHECK (
         (private_key_version=0 AND private_key_pem <> '' AND private_key_ciphertext IS NULL AND private_key_nonce IS NULL)
         OR
-        (private_key_version=1 AND private_key_ciphertext IS NOT NULL
+        (private_key_version=1 AND private_key_pem=''
+          AND private_key_ciphertext IS NOT NULL
           AND octet_length(private_key_ciphertext)>=16
           AND private_key_nonce IS NOT NULL AND octet_length(private_key_nonce)=12)
       ) NOT VALID;
