@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"testing"
 	"time"
 )
+
+const testActorKeyEncryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 
 func integrationStore(t *testing.T) *Store {
 	t.Helper()
@@ -19,7 +22,7 @@ func integrationStore(t *testing.T) *Store {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	s, err := Open(ctx, dsn)
+	s, err := Open(ctx, dsn, testActorKeyEncryptionKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +46,15 @@ func TestDurableActorInboxOutboxAndDeliveryLease(t *testing.T) {
 	}
 	if first.PrivateKeyPEM == "" || first.PrivateKeyPEM != second.PrivateKeyPEM || first.PublicKeyPEM != second.PublicKeyPEM {
 		t.Fatal("actor key material was not durably and consistently persisted")
+	}
+	var plaintext string
+	var ciphertext, nonce []byte
+	var keyVersion int16
+	if err := s.db.QueryRowContext(ctx, `SELECT private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version FROM local_actors WHERE local_user_id=$1`, userID).Scan(&plaintext,&ciphertext,&nonce,&keyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if plaintext != "" || len(ciphertext) < 16 || len(nonce) != 12 || keyVersion != 1 {
+		t.Fatalf("actor private key was not encrypted at rest: plaintext=%t ciphertext=%d nonce=%d version=%d", plaintext!="",len(ciphertext),len(nonce),keyVersion)
 	}
 	activity := []byte("{\"id\":\"https://remote.example/activities/1\",\"type\":\"Follow\",\"actor\":\"https://remote.example/users/a\",\"object\":\"" + actorURI + "\"}")
 	inserted, err := s.StoreInbox(ctx, "https://remote.example/activities/1", "https://remote.example/users/a", first.Username, "Follow", activity)
@@ -441,5 +453,27 @@ func TestEnqueueOutboxForLocalActorFansOutAllFollowersAtomically(t *testing.T) {
 	conflicting := []byte(fmt.Sprintf(`{"id":%q,"type":"Like"}`, activityID))
 	if _, err := s.EnqueueOutboxForLocalActor(ctx, activityID, "https://federation.testagram.site/users/"+userID, userID, conflicting); err == nil {
 		t.Fatal("same ActivityPub ID with a different payload must be rejected")
+	}
+}
+
+func TestActorPrivateKeyEncryptionAuthenticatesActorBinding(t *testing.T) {
+	key, err := base64.StdEncoding.DecodeString(testActorKeyEncryptionKey)
+	if err != nil { t.Fatal(err) }
+	store := &Store{actorKey:key}
+	const userID = "actor-user-1"
+	const privatePEM = "test private key material"
+	ciphertext, nonce, err := store.encryptActorPrivateKey(userID, privatePEM)
+	if err != nil { t.Fatal(err) }
+	got, err := store.decryptActorPrivateKey(userID, ciphertext, nonce)
+	if err != nil || got != privatePEM {
+		t.Fatalf("decrypt actor key got=%q err=%v",got,err)
+	}
+	if _, err := store.decryptActorPrivateKey("different-actor",ciphertext,nonce); err == nil {
+		t.Fatal("ciphertext must not be transferable between actor identities")
+	}
+	tampered := append([]byte(nil),ciphertext...)
+	tampered[len(tampered)-1] ^= 0x01
+	if _, err := store.decryptActorPrivateKey(userID,tampered,nonce); err == nil {
+		t.Fatal("tampered actor key ciphertext must fail authentication")
 	}
 }
