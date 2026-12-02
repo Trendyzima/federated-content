@@ -539,15 +539,15 @@ func TestStartupMigrationEncryptsLegacyPlaintextActorKeys(t *testing.T) {
 	var ciphertext, nonce []byte
 	var version int16
 	if err := s.db.QueryRowContext(ctx, `SELECT private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version
-		FROM local_actors WHERE local_user_id=$1`, userID).Scan(&plaintext,&ciphertext,&nonce,&version); err != nil {
+		FROM local_actors WHERE local_user_id=$1`, userID).Scan(&plaintext, &ciphertext, &nonce, &version); err != nil {
 		t.Fatal(err)
 	}
 	if plaintext != "" || len(ciphertext) < 16 || len(nonce) != 12 || version != 1 {
-		t.Fatalf("legacy actor key remained plaintext or malformed: plaintext=%t ciphertext=%d nonce=%d version=%d", plaintext!="",len(ciphertext),len(nonce),version)
+		t.Fatalf("legacy actor key remained plaintext or malformed: plaintext=%t ciphertext=%d nonce=%d version=%d", plaintext != "", len(ciphertext), len(nonce), version)
 	}
-	actor, err := s.ActorByUserID(ctx,userID)
+	actor, err := s.ActorByUserID(ctx, userID)
 	if err != nil {
-		t.Fatalf("read migrated actor key: %v",err)
+		t.Fatalf("read migrated actor key: %v", err)
 	}
 	if actor.PrivateKeyPEM != legacyPEM {
 		t.Fatal("legacy actor private key did not round-trip through authenticated decryption")
