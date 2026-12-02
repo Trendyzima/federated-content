@@ -42,7 +42,7 @@ type Actor struct {
 	ActorURI      string
 	PublicKeyID   string
 	PublicKeyPEM  string
-	PrivateKeyPEM string
+	PrivateKeyPEM string `json:"-"`
 	DisplayName   string
 	Summary       string
 }
