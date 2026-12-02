@@ -18,6 +18,8 @@ import (
 	"github.com/Trendyzima/federated-content/internal/store"
 )
 
+const integrationActorKeyEncryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+
 func TestLocalWebFingerProvisionsDurableActorFromBackend(t *testing.T) {
 	dsn := os.Getenv("FEDERATION_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -25,7 +27,7 @@ func TestLocalWebFingerProvisionsDurableActorFromBackend(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	state, err := store.Open(ctx, dsn)
+	state, err := store.Open(ctx, dsn, integrationActorKeyEncryptionKey)
 	if err != nil {
 		t.Fatal(err)
 	}
