@@ -56,6 +56,37 @@ func TestDurableActorInboxOutboxAndDeliveryLease(t *testing.T) {
 	if plaintext != "" || len(ciphertext) < 16 || len(nonce) != 12 || keyVersion != 1 {
 		t.Fatalf("actor private key was not encrypted at rest: plaintext=%t ciphertext=%d nonce=%d version=%d", plaintext != "", len(ciphertext), len(nonce), keyVersion)
 	}
+
+	// Simulate a pre-encryption actor row and prove startup migration converts
+	// it to ciphertext without changing the key used for ActivityPub signatures.
+	legacyUserID := userID + "_legacy"
+	legacyActorURI := actorURI + "/legacy"
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO local_actors
+		(local_user_id,username,actor_uri,public_key_id,public_key_pem,private_key_pem,display_name,summary)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+		legacyUserID, "legacy_"+suffix, legacyActorURI, legacyActorURI+"#main-key",
+		first.PublicKeyPEM, first.PrivateKeyPEM, "Legacy Actor", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateLegacyActorKeys(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var legacyPlaintext string
+	var legacyCiphertext, legacyNonce []byte
+	var legacyVersion int16
+	if err := s.db.QueryRowContext(ctx, `SELECT private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version
+		FROM local_actors WHERE local_user_id=$1`, legacyUserID).Scan(
+		&legacyPlaintext, &legacyCiphertext, &legacyNonce, &legacyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if legacyPlaintext != "" || len(legacyCiphertext) < 16 || len(legacyNonce) != 12 || legacyVersion != 1 {
+		t.Fatalf("legacy actor key was not upgraded: plaintext=%t ciphertext=%d nonce=%d version=%d",
+			legacyPlaintext != "", len(legacyCiphertext), len(legacyNonce), legacyVersion)
+	}
+	legacyActor, err := s.ActorByUserID(ctx, legacyUserID)
+	if err != nil || legacyActor.PrivateKeyPEM != first.PrivateKeyPEM {
+		t.Fatalf("legacy actor signing key changed during encryption: err=%v", err)
+	}
 	activity := []byte("{\"id\":\"https://remote.example/activities/1\",\"type\":\"Follow\",\"actor\":\"https://remote.example/users/a\",\"object\":\"" + actorURI + "\"}")
 	inserted, err := s.StoreInbox(ctx, "https://remote.example/activities/1", "https://remote.example/users/a", first.Username, "Follow", activity)
 	if err != nil || !inserted {
