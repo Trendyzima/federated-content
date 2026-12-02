@@ -237,7 +237,9 @@ func (s *Store) encryptActorPrivateKey(userID, privateKeyPEM string) ([]byte, []
 		return nil, nil, err
 	}
 	nonce := make([]byte, aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil { return nil, nil, err }
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, nil, err
+	}
 	ciphertext := aead.Seal(nil, nonce, []byte(privateKeyPEM), []byte(userID))
 	return ciphertext, nonce, nil
 }
