@@ -157,10 +157,10 @@ func (s *Store) EnsureActor(ctx context.Context, userID, username, actorURI, dis
 	}
 	actor := Actor{
 		UserID: userID, Username: username, ActorURI: actorURI,
-		PublicKeyID: actorURI + "#main-key",
-		PublicKeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDER})),
+		PublicKeyID:   actorURI + "#main-key",
+		PublicKeyPEM:  string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDER})),
 		PrivateKeyPEM: privateKeyPEM,
-		DisplayName: displayName, Summary: summary,
+		DisplayName:   displayName, Summary: summary,
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO local_actors
 		(local_user_id,username,actor_uri,public_key_id,public_key_pem,private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version,display_name,summary)
@@ -229,7 +229,9 @@ func (s *Store) getActor(ctx context.Context, column, value string) (Actor, erro
 // between local actors.
 func (s *Store) encryptActorPrivateKey(userID, privateKeyPEM string) ([]byte, []byte, error) {
 	block, err := aes.NewCipher(s.actorKey)
-	if err != nil { return nil, nil, err }
+	if err != nil {
+		return nil, nil, err
+	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil { return nil, nil, err }
 	nonce := make([]byte, aead.NonceSize())
@@ -240,14 +242,18 @@ func (s *Store) encryptActorPrivateKey(userID, privateKeyPEM string) ([]byte, []
 
 func (s *Store) decryptActorPrivateKey(userID string, ciphertext, nonce []byte) (string, error) {
 	block, err := aes.NewCipher(s.actorKey)
-	if err != nil { return "", err }
+	if err != nil {
+		return "", err
+	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil { return "", err }
 	if len(nonce) != aead.NonceSize() || len(ciphertext) < aead.Overhead() {
 		return "", errors.New("encrypted local actor key envelope is malformed")
 	}
 	plaintext, err := aead.Open(nil, nonce, ciphertext, []byte(userID))
-	if err != nil { return "", errors.New("encrypted local actor key authentication failed") }
+	if err != nil {
+		return "", errors.New("encrypted local actor key authentication failed")
+	}
 	return string(plaintext), nil
 }
 
@@ -256,24 +262,39 @@ func (s *Store) decryptActorPrivateKey(userID string, ciphertext, nonce []byte) 
 // version=0 compare-and-set; only one encrypted envelope is persisted.
 func (s *Store) migrateLegacyActorKeys(ctx context.Context) error {
 	rows, err := s.db.QueryContext(ctx, `SELECT local_user_id,private_key_pem FROM local_actors WHERE private_key_version=0 ORDER BY local_user_id`)
-	if err != nil { return err }
-	type legacyKey struct { userID, pem string }
+	if err != nil {
+		return err
+	}
+	type legacyKey struct{ userID, pem string }
 	var pending []legacyKey
 	for rows.Next() {
 		var item legacyKey
-		if err := rows.Scan(&item.userID, &item.pem); err != nil { rows.Close(); return err }
-		if strings.TrimSpace(item.pem) == "" { rows.Close(); return fmt.Errorf("local actor %s has no legacy private key", item.userID) }
+		if err := rows.Scan(&item.userID, &item.pem); err != nil {
+			rows.Close()
+			return err
+		}
+		if strings.TrimSpace(item.pem) == "" {
+			rows.Close()
+			return fmt.Errorf("local actor %s has no legacy private key", item.userID)
+		}
 		pending = append(pending, item)
 	}
-	if err := rows.Err(); err != nil { rows.Close(); return err }
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
 	if err := rows.Close(); err != nil { return err }
 	for _, item := range pending {
 		ciphertext, nonce, err := s.encryptActorPrivateKey(item.userID, item.pem)
-		if err != nil { return fmt.Errorf("encrypt actor %s: %w", item.userID, err) }
+		if err != nil {
+			return fmt.Errorf("encrypt actor %s: %w", item.userID, err)
+		}
 		_, err = s.db.ExecContext(ctx, `UPDATE local_actors
 			SET private_key_pem='',private_key_ciphertext=$2,private_key_nonce=$3,private_key_version=1,updated_at=NOW()
 			WHERE local_user_id=$1 AND private_key_version=0`, item.userID, ciphertext, nonce)
-		if err != nil { return fmt.Errorf("persist encrypted actor %s: %w", item.userID, err) }
+		if err != nil {
+			return fmt.Errorf("persist encrypted actor %s: %w", item.userID, err)
+		}
 	}
 	return nil
 }
