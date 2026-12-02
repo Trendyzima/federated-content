@@ -281,7 +281,7 @@ func TestFederationDatabaseRequiresValidActorKeyEncryptionKey(t *testing.T) {
 	})
 	t.Run("malformed", func(t *testing.T) {
 		setValidEnvironment(t)
-		t.Setenv("FEDERATION_DATABASE_URL","postgresql://test:test@localhost/federation?sslmode=disable")
+		t.Setenv("FEDERATION_DATABASE_URL", "postgresql://test:test@localhost/federation?sslmode=disable")
 		t.Setenv("FEDERATION_ACTOR_KEY_ENCRYPTION_KEY", "not-base64")
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "32-byte") {
 			t.Fatalf("expected malformed actor encryption key to fail closed, got %v", err)
