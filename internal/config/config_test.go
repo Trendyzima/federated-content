@@ -289,7 +289,7 @@ func TestFederationDatabaseRequiresValidActorKeyEncryptionKey(t *testing.T) {
 	})
 	t.Run("valid", func(t *testing.T) {
 		setValidEnvironment(t)
-		t.Setenv("FEDERATION_DATABASE_URL","postgresql://test:test@localhost/federation?sslmode=disable")
+		t.Setenv("FEDERATION_DATABASE_URL", "postgresql://test:test@localhost/federation?sslmode=disable")
 		if _, err := Load(); err != nil {
 			t.Fatalf("valid actor encryption key rejected: %v", err)
 		}
