@@ -524,7 +524,7 @@ func TestStartupMigrationEncryptsLegacyPlaintextActorKeys(t *testing.T) {
 	userID := fmt.Sprintf("legacy_actor_%d", time.Now().UnixNano())
 	username := fmt.Sprintf("legacy_%d", time.Now().UnixNano())
 	actorURI := "https://federation.testagram.site/users/" + username
-	const legacyPEM = "-----BEGIN RSA PRIVATE KEY-----\\nlegacy fixture private material\\n-----END RSA PRIVATE KEY-----"
+	const legacyPEM = "-----BEGIN RSA PRIVATE KEY-----\nlegacy fixture private material\n-----END RSA PRIVATE KEY-----"
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO local_actors
 		(local_user_id,username,actor_uri,public_key_id,public_key_pem,private_key_pem,display_name,summary)
 		VALUES($1,$2,$3,$4,'public-key-fixture',$5,$2,'')`,
