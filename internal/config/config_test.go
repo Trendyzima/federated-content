@@ -274,7 +274,7 @@ func TestFederationDatabaseRequiresValidActorKeyEncryptionKey(t *testing.T) {
 	t.Run("missing", func(t *testing.T) {
 		setValidEnvironment(t)
 		t.Setenv("FEDERATION_DATABASE_URL", "postgresql://test:test@localhost/federation?sslmode=disable")
-		t.Setenv("FEDERATION_ACTOR_KEY_ENCRYPTION_KEY","")
+		t.Setenv("FEDERATION_ACTOR_KEY_ENCRYPTION_KEY", "")
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "FEDERATION_ACTOR_KEY_ENCRYPTION_KEY") {
 			t.Fatalf("expected missing actor encryption key to fail closed, got %v", err)
 		}
