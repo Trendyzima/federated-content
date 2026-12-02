@@ -518,6 +518,42 @@ func TestActorPrivateKeyEncryptionAuthenticatesActorBinding(t *testing.T) {
 	}
 }
 
+func TestStartupMigrationEncryptsLegacyPlaintextActorKeys(t *testing.T) {
+	s := integrationStore(t)
+	ctx := context.Background()
+	userID := fmt.Sprintf("legacy_actor_%d", time.Now().UnixNano())
+	username := fmt.Sprintf("legacy_%d", time.Now().UnixNano())
+	actorURI := "https://federation.testagram.site/users/" + username
+	const legacyPEM = "-----BEGIN RSA PRIVATE KEY-----\\nlegacy fixture private material\\n-----END RSA PRIVATE KEY-----"
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO local_actors
+		(local_user_id,username,actor_uri,public_key_id,public_key_pem,private_key_pem,display_name,summary)
+		VALUES($1,$2,$3,$4,'public-key-fixture',$5,$2,'')`,
+		userID, username, actorURI, actorURI+"#main-key", legacyPEM); err != nil {
+		t.Fatalf("insert legacy plaintext actor fixture: %v", err)
+	}
+
+	if err := s.migrateLegacyActorKeys(ctx); err != nil {
+		t.Fatalf("migrate legacy actor private key: %v", err)
+	}
+	var plaintext string
+	var ciphertext, nonce []byte
+	var version int16
+	if err := s.db.QueryRowContext(ctx, `SELECT private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version
+		FROM local_actors WHERE local_user_id=$1`, userID).Scan(&plaintext,&ciphertext,&nonce,&version); err != nil {
+		t.Fatal(err)
+	}
+	if plaintext != "" || len(ciphertext) < 16 || len(nonce) != 12 || version != 1 {
+		t.Fatalf("legacy actor key remained plaintext or malformed: plaintext=%t ciphertext=%d nonce=%d version=%d", plaintext!="",len(ciphertext),len(nonce),version)
+	}
+	actor, err := s.ActorByUserID(ctx,userID)
+	if err != nil {
+		t.Fatalf("read migrated actor key: %v",err)
+	}
+	if actor.PrivateKeyPEM != legacyPEM {
+		t.Fatal("legacy actor private key did not round-trip through authenticated decryption")
+	}
+}
+
 func TestActorPrivateKeyIsNeverJSONSerialized(t *testing.T) {
 	encoded, err := json.Marshal(Actor{UserID: "actor-1", PrivateKeyPEM: "must-not-leak"})
 	if err != nil {
