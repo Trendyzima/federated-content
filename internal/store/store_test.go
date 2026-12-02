@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -510,5 +512,15 @@ func TestActorPrivateKeyEncryptionAuthenticatesActorBinding(t *testing.T) {
 	tampered[len(tampered)-1] ^= 0x01
 	if _, err := store.decryptActorPrivateKey(userID, tampered, nonce); err == nil {
 		t.Fatal("tampered actor key ciphertext must fail authentication")
+	}
+}
+
+func TestActorPrivateKeyIsNeverJSONSerialized(t *testing.T) {
+	encoded, err := json.Marshal(Actor{UserID: "actor-1", PrivateKeyPEM: "must-not-leak"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "must-not-leak") || strings.Contains(string(encoded), "PrivateKeyPEM") {
+		t.Fatalf("Actor JSON leaked private signing material: %s", encoded)
 	}
 }
