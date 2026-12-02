@@ -39,7 +39,7 @@ func main() {
 
 	var federationStore *store.Store
 	if cfg.FederationDatabaseURL != "" {
-		federationStore, err = store.Open(context.Background(), cfg.FederationDatabaseURL)
+		federationStore, err = store.Open(context.Background(), cfg.FederationDatabaseURL, cfg.ActorKeyEncryptionKey)
 		if err != nil {
 			logger.Error("federation storage initialization failed", "error", err)
 			os.Exit(1)
