@@ -12,6 +12,30 @@ CREATE TABLE IF NOT EXISTS local_actors (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS local_actors_username_ci ON local_actors (LOWER(username));
 
+-- Versioned application-level encryption for local ActivityPub signing keys.
+-- Version 0 rows are legacy plaintext and are converted by Store.Open before
+-- the API begins serving requests. New rows must persist only AES-GCM ciphertext.
+ALTER TABLE local_actors ADD COLUMN IF NOT EXISTS private_key_ciphertext BYTEA;
+ALTER TABLE local_actors ADD COLUMN IF NOT EXISTS private_key_nonce BYTEA;
+ALTER TABLE local_actors ADD COLUMN IF NOT EXISTS private_key_version SMALLINT NOT NULL DEFAULT 0;
+
+DO $actor_key_constraints$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='local_actors'::regclass AND conname='local_actors_private_key_envelope_check') THEN
+    ALTER TABLE local_actors ADD CONSTRAINT local_actors_private_key_envelope_check
+      CHECK (
+        (private_key_version=0 AND private_key_pem <> '' AND private_key_ciphertext IS NULL AND private_key_nonce IS NULL)
+        OR
+        (private_key_version=1 AND private_key_pem=''
+          AND private_key_ciphertext IS NOT NULL
+          AND octet_length(private_key_ciphertext)>=16
+          AND private_key_nonce IS NOT NULL AND octet_length(private_key_nonce)=12)
+      ) NOT VALID;
+  END IF;
+END;
+$actor_key_constraints$;
+ALTER TABLE local_actors VALIDATE CONSTRAINT local_actors_private_key_envelope_check;
+
 CREATE TABLE IF NOT EXISTS remote_actors (
     actor_uri TEXT PRIMARY KEY,
     public_key_id TEXT NOT NULL,

@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -30,7 +32,8 @@ const maxDeliveryAttempts = 12
 const schemaMigrationLock int64 = 0x5445535441475241
 
 type Store struct {
-	db *sql.DB
+	db       *sql.DB
+	actorKey []byte
 }
 
 type Actor struct {
@@ -39,7 +42,7 @@ type Actor struct {
 	ActorURI      string
 	PublicKeyID   string
 	PublicKeyPEM  string
-	PrivateKeyPEM string
+	PrivateKeyPEM string `json:"-"`
 	DisplayName   string
 	Summary       string
 }
@@ -54,8 +57,12 @@ type Delivery struct {
 	Payload    json.RawMessage
 }
 
-func Open(ctx context.Context, databaseURL string) (*Store, error) {
-	databaseURL, err := validateDatabaseURL(databaseURL)
+func Open(ctx context.Context, databaseURL, actorKeyEncryptionKey string) (*Store, error) {
+	actorKey, err := base64.StdEncoding.DecodeString(strings.TrimSpace(actorKeyEncryptionKey))
+	if err != nil || len(actorKey) != 32 {
+		return nil, errors.New("FEDERATION_ACTOR_KEY_ENCRYPTION_KEY must be base64-encoded 32-byte key material")
+	}
+	databaseURL, err = validateDatabaseURL(databaseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +84,12 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate federation database: %w", err)
 	}
-	return &Store{db: db}, nil
+	store := &Store{db: db, actorKey: actorKey}
+	if err := store.migrateLegacyActorKeys(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("encrypt legacy Federation actor private keys: %w", err)
+	}
+	return store, nil
 }
 
 func applySchema(ctx context.Context, db *sql.DB) error {
@@ -138,16 +150,23 @@ func (s *Store) EnsureActor(ctx context.Context, userID, username, actorURI, dis
 	if err != nil {
 		return Actor{}, fmt.Errorf("encode actor public key: %w", err)
 	}
+	privateKeyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: privateDER}))
+	encryptedPrivateKey, nonce, err := s.encryptActorPrivateKey(userID, privateKeyPEM)
+	if err != nil {
+		return Actor{}, fmt.Errorf("encrypt local actor signing key: %w", err)
+	}
 	actor := Actor{
 		UserID: userID, Username: username, ActorURI: actorURI,
 		PublicKeyID:   actorURI + "#main-key",
 		PublicKeyPEM:  string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDER})),
-		PrivateKeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: privateDER})),
+		PrivateKeyPEM: privateKeyPEM,
 		DisplayName:   displayName, Summary: summary,
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO local_actors (local_user_id, username, actor_uri, public_key_id, public_key_pem, private_key_pem, display_name, summary)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (local_user_id) DO NOTHING`,
-		actor.UserID, actor.Username, actor.ActorURI, actor.PublicKeyID, actor.PublicKeyPEM, actor.PrivateKeyPEM, actor.DisplayName, actor.Summary)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO local_actors
+		(local_user_id,username,actor_uri,public_key_id,public_key_pem,private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version,display_name,summary)
+		VALUES ($1,$2,$3,$4,$5,'',$6,$7,1,$8,$9) ON CONFLICT (local_user_id) DO NOTHING`,
+		actor.UserID, actor.Username, actor.ActorURI, actor.PublicKeyID, actor.PublicKeyPEM,
+		encryptedPrivateKey, nonce, actor.DisplayName, actor.Summary)
 	if err != nil {
 		return Actor{}, fmt.Errorf("persist local actor key: %w", err)
 	}
@@ -159,11 +178,135 @@ func (s *Store) getActor(ctx context.Context, column, value string) (Actor, erro
 	if column != "local_user_id" && column != "username" && column != "actor_uri" {
 		return Actor{}, errors.New("invalid actor lookup")
 	}
-	query := "SELECT local_user_id, username, actor_uri, public_key_id, public_key_pem, private_key_pem, display_name, summary FROM local_actors WHERE " + column + "=$1"
+	query := "SELECT local_user_id,username,actor_uri,public_key_id,public_key_pem,private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version,display_name,summary FROM local_actors WHERE " + column + "=$1"
 	var a Actor
-	err := s.db.QueryRowContext(ctx, query, value).Scan(&a.UserID, &a.Username, &a.ActorURI, &a.PublicKeyID, &a.PublicKeyPEM, &a.PrivateKeyPEM, &a.DisplayName, &a.Summary)
-	return a, err
+	var legacyPEM string
+	var ciphertext, nonce []byte
+	var keyVersion int16
+	err := s.db.QueryRowContext(ctx, query, value).Scan(
+		&a.UserID, &a.Username, &a.ActorURI, &a.PublicKeyID, &a.PublicKeyPEM,
+		&legacyPEM, &ciphertext, &nonce, &keyVersion, &a.DisplayName, &a.Summary,
+	)
+	if err != nil {
+		return Actor{}, err
+	}
+	switch keyVersion {
+	case 1:
+		a.PrivateKeyPEM, err = s.decryptActorPrivateKey(a.UserID, ciphertext, nonce)
+		if err != nil {
+			return Actor{}, fmt.Errorf("decrypt local actor signing key: %w", err)
+		}
+	case 0:
+		if strings.TrimSpace(legacyPEM) == "" {
+			return Actor{}, errors.New("legacy local actor private key is empty")
+		}
+		encrypted, newNonce, encryptErr := s.encryptActorPrivateKey(a.UserID, legacyPEM)
+		if encryptErr != nil {
+			return Actor{}, encryptErr
+		}
+		result, updateErr := s.db.ExecContext(ctx, `UPDATE local_actors
+			SET private_key_pem='',private_key_ciphertext=$2,private_key_nonce=$3,private_key_version=1,updated_at=NOW()
+			WHERE local_user_id=$1 AND private_key_version=0`, a.UserID, encrypted, newNonce)
+		if updateErr != nil {
+			return Actor{}, fmt.Errorf("upgrade legacy local actor signing key: %w", updateErr)
+		}
+		changed, updateErr := result.RowsAffected()
+		if updateErr != nil {
+			return Actor{}, updateErr
+		}
+		if changed == 0 {
+			return s.getActor(ctx, column, value)
+		}
+		a.PrivateKeyPEM = legacyPEM
+	default:
+		return Actor{}, fmt.Errorf("unsupported local actor private-key version %d", keyVersion)
+	}
+	return a, nil
 }
+
+// encryptActorPrivateKey uses AES-256-GCM with the stable local user ID as
+// additional authenticated data, preventing ciphertext rows from being swapped
+// between local actors.
+func (s *Store) encryptActorPrivateKey(userID, privateKeyPEM string) ([]byte, []byte, error) {
+	block, err := aes.NewCipher(s.actorKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, nil, err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, nil, err
+	}
+	ciphertext := aead.Seal(nil, nonce, []byte(privateKeyPEM), []byte(userID))
+	return ciphertext, nonce, nil
+}
+
+func (s *Store) decryptActorPrivateKey(userID string, ciphertext, nonce []byte) (string, error) {
+	block, err := aes.NewCipher(s.actorKey)
+	if err != nil {
+		return "", err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	if len(nonce) != aead.NonceSize() || len(ciphertext) < aead.Overhead() {
+		return "", errors.New("encrypted local actor key envelope is malformed")
+	}
+	plaintext, err := aead.Open(nil, nonce, ciphertext, []byte(userID))
+	if err != nil {
+		return "", errors.New("encrypted local actor key authentication failed")
+	}
+	return string(plaintext), nil
+}
+
+// migrateLegacyActorKeys encrypts every pre-existing plaintext key before the
+// service starts accepting traffic. Concurrent replicas safely race on the
+// version=0 compare-and-set; only one encrypted envelope is persisted.
+func (s *Store) migrateLegacyActorKeys(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT local_user_id,private_key_pem FROM local_actors WHERE private_key_version=0 ORDER BY local_user_id`)
+	if err != nil {
+		return err
+	}
+	type legacyKey struct{ userID, pem string }
+	var pending []legacyKey
+	for rows.Next() {
+		var item legacyKey
+		if err := rows.Scan(&item.userID, &item.pem); err != nil {
+			rows.Close()
+			return err
+		}
+		if strings.TrimSpace(item.pem) == "" {
+			rows.Close()
+			return fmt.Errorf("local actor %s has no legacy private key", item.userID)
+		}
+		pending = append(pending, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, item := range pending {
+		ciphertext, nonce, err := s.encryptActorPrivateKey(item.userID, item.pem)
+		if err != nil {
+			return fmt.Errorf("encrypt actor %s: %w", item.userID, err)
+		}
+		_, err = s.db.ExecContext(ctx, `UPDATE local_actors
+			SET private_key_pem='',private_key_ciphertext=$2,private_key_nonce=$3,private_key_version=1,updated_at=NOW()
+			WHERE local_user_id=$1 AND private_key_version=0`, item.userID, ciphertext, nonce)
+		if err != nil {
+			return fmt.Errorf("persist encrypted actor %s: %w", item.userID, err)
+		}
+	}
+	return nil
+}
+
 func (s *Store) ActorByUserID(ctx context.Context, id string) (Actor, error) {
 	return s.getActor(ctx, "local_user_id", id)
 }

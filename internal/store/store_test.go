@@ -3,13 +3,18 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+const testActorKeyEncryptionKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 
 func integrationStore(t *testing.T) *Store {
 	t.Helper()
@@ -19,7 +24,7 @@ func integrationStore(t *testing.T) *Store {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	s, err := Open(ctx, dsn)
+	s, err := Open(ctx, dsn, testActorKeyEncryptionKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +48,49 @@ func TestDurableActorInboxOutboxAndDeliveryLease(t *testing.T) {
 	}
 	if first.PrivateKeyPEM == "" || first.PrivateKeyPEM != second.PrivateKeyPEM || first.PublicKeyPEM != second.PublicKeyPEM {
 		t.Fatal("actor key material was not durably and consistently persisted")
+	}
+	var plaintext string
+	var ciphertext, nonce []byte
+	var keyVersion int16
+	if err := s.db.QueryRowContext(ctx, `SELECT private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version FROM local_actors WHERE local_user_id=$1`, userID).Scan(&plaintext, &ciphertext, &nonce, &keyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if plaintext != "" || len(ciphertext) < 16 || len(nonce) != 12 || keyVersion != 1 {
+		t.Fatalf("actor private key was not encrypted at rest: plaintext=%t ciphertext=%d nonce=%d version=%d", plaintext != "", len(ciphertext), len(nonce), keyVersion)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE local_actors SET private_key_pem='forbidden-plaintext' WHERE local_user_id=$1`, userID); err == nil {
+		t.Fatal("database constraint allowed plaintext to coexist with an encrypted actor key")
+	}
+
+	// Simulate a pre-encryption actor row and prove startup migration converts
+	// it to ciphertext without changing the key used for ActivityPub signatures.
+	legacyUserID := userID + "_legacy"
+	legacyActorURI := actorURI + "/legacy"
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO local_actors
+		(local_user_id,username,actor_uri,public_key_id,public_key_pem,private_key_pem,display_name,summary)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+		legacyUserID, "legacy_"+suffix, legacyActorURI, legacyActorURI+"#main-key",
+		first.PublicKeyPEM, first.PrivateKeyPEM, "Legacy Actor", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateLegacyActorKeys(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var legacyPlaintext string
+	var legacyCiphertext, legacyNonce []byte
+	var legacyVersion int16
+	if err := s.db.QueryRowContext(ctx, `SELECT private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version
+		FROM local_actors WHERE local_user_id=$1`, legacyUserID).Scan(
+		&legacyPlaintext, &legacyCiphertext, &legacyNonce, &legacyVersion); err != nil {
+		t.Fatal(err)
+	}
+	if legacyPlaintext != "" || len(legacyCiphertext) < 16 || len(legacyNonce) != 12 || legacyVersion != 1 {
+		t.Fatalf("legacy actor key was not upgraded: plaintext=%t ciphertext=%d nonce=%d version=%d",
+			legacyPlaintext != "", len(legacyCiphertext), len(legacyNonce), legacyVersion)
+	}
+	legacyActor, err := s.ActorByUserID(ctx, legacyUserID)
+	if err != nil || legacyActor.PrivateKeyPEM != first.PrivateKeyPEM {
+		t.Fatalf("legacy actor signing key changed during encryption: err=%v", err)
 	}
 	activity := []byte("{\"id\":\"https://remote.example/activities/1\",\"type\":\"Follow\",\"actor\":\"https://remote.example/users/a\",\"object\":\"" + actorURI + "\"}")
 	inserted, err := s.StoreInbox(ctx, "https://remote.example/activities/1", "https://remote.example/users/a", first.Username, "Follow", activity)
@@ -134,7 +182,7 @@ func TestConcurrentOpenSerializesSchemaMigration(t *testing.T) {
 			<-start
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			s, err := Open(ctx, dsn)
+			s, err := Open(ctx, dsn, testActorKeyEncryptionKey)
 			if err != nil {
 				errs <- err
 				return
@@ -441,5 +489,77 @@ func TestEnqueueOutboxForLocalActorFansOutAllFollowersAtomically(t *testing.T) {
 	conflicting := []byte(fmt.Sprintf(`{"id":%q,"type":"Like"}`, activityID))
 	if _, err := s.EnqueueOutboxForLocalActor(ctx, activityID, "https://federation.testagram.site/users/"+userID, userID, conflicting); err == nil {
 		t.Fatal("same ActivityPub ID with a different payload must be rejected")
+	}
+}
+
+func TestActorPrivateKeyEncryptionAuthenticatesActorBinding(t *testing.T) {
+	key, err := base64.StdEncoding.DecodeString(testActorKeyEncryptionKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &Store{actorKey: key}
+	const userID = "actor-user-1"
+	const privatePEM = "test private key material"
+	ciphertext, nonce, err := store.encryptActorPrivateKey(userID, privatePEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.decryptActorPrivateKey(userID, ciphertext, nonce)
+	if err != nil || got != privatePEM {
+		t.Fatalf("decrypt actor key got=%q err=%v", got, err)
+	}
+	if _, err := store.decryptActorPrivateKey("different-actor", ciphertext, nonce); err == nil {
+		t.Fatal("ciphertext must not be transferable between actor identities")
+	}
+	tampered := append([]byte(nil), ciphertext...)
+	tampered[len(tampered)-1] ^= 0x01
+	if _, err := store.decryptActorPrivateKey(userID, tampered, nonce); err == nil {
+		t.Fatal("tampered actor key ciphertext must fail authentication")
+	}
+}
+
+func TestStartupMigrationEncryptsLegacyPlaintextActorKeys(t *testing.T) {
+	s := integrationStore(t)
+	ctx := context.Background()
+	userID := fmt.Sprintf("legacy_actor_%d", time.Now().UnixNano())
+	username := fmt.Sprintf("legacy_%d", time.Now().UnixNano())
+	actorURI := "https://federation.testagram.site/users/" + username
+	const legacyPEM = "-----BEGIN RSA PRIVATE KEY-----\nlegacy fixture private material\n-----END RSA PRIVATE KEY-----"
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO local_actors
+		(local_user_id,username,actor_uri,public_key_id,public_key_pem,private_key_pem,display_name,summary)
+		VALUES($1,$2,$3,$4,'public-key-fixture',$5,$2,'')`,
+		userID, username, actorURI, actorURI+"#main-key", legacyPEM); err != nil {
+		t.Fatalf("insert legacy plaintext actor fixture: %v", err)
+	}
+
+	if err := s.migrateLegacyActorKeys(ctx); err != nil {
+		t.Fatalf("migrate legacy actor private key: %v", err)
+	}
+	var plaintext string
+	var ciphertext, nonce []byte
+	var version int16
+	if err := s.db.QueryRowContext(ctx, `SELECT private_key_pem,private_key_ciphertext,private_key_nonce,private_key_version
+		FROM local_actors WHERE local_user_id=$1`, userID).Scan(&plaintext, &ciphertext, &nonce, &version); err != nil {
+		t.Fatal(err)
+	}
+	if plaintext != "" || len(ciphertext) < 16 || len(nonce) != 12 || version != 1 {
+		t.Fatalf("legacy actor key remained plaintext or malformed: plaintext=%t ciphertext=%d nonce=%d version=%d", plaintext != "", len(ciphertext), len(nonce), version)
+	}
+	actor, err := s.ActorByUserID(ctx, userID)
+	if err != nil {
+		t.Fatalf("read migrated actor key: %v", err)
+	}
+	if actor.PrivateKeyPEM != legacyPEM {
+		t.Fatal("legacy actor private key did not round-trip through authenticated decryption")
+	}
+}
+
+func TestActorPrivateKeyIsNeverJSONSerialized(t *testing.T) {
+	encoded, err := json.Marshal(Actor{UserID: "actor-1", PrivateKeyPEM: "must-not-leak"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "must-not-leak") || strings.Contains(string(encoded), "PrivateKeyPEM") {
+		t.Fatalf("Actor JSON leaked private signing material: %s", encoded)
 	}
 }

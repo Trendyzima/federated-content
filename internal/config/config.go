@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"os"
@@ -21,6 +22,7 @@ type Config struct {
 	ServiceActorSummary    string
 	PublicKeyPEM           string
 	FederationDatabaseURL  string
+	ActorKeyEncryptionKey  string
 	BackendInternalURL     string
 	BackendInternalToken   string
 	FederationIngressToken string
@@ -40,6 +42,7 @@ func Load() (Config, error) {
 		ServiceActorSummary:    env("SERVICE_ACTOR_SUMMARY", "The Testagram federated social network"),
 		PublicKeyPEM:           strings.TrimSpace(os.Getenv("PUBLIC_KEY_PEM")),
 		FederationDatabaseURL:  strings.TrimSpace(os.Getenv("FEDERATION_DATABASE_URL")),
+		ActorKeyEncryptionKey:  strings.TrimSpace(os.Getenv("FEDERATION_ACTOR_KEY_ENCRYPTION_KEY")),
 		BackendInternalURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("BACKEND_INTERNAL_URL")), "/"),
 		BackendInternalToken:   strings.TrimSpace(os.Getenv("BACKEND_INTERNAL_TOKEN")),
 		FederationIngressToken: strings.TrimSpace(os.Getenv("FEDERATION_INGRESS_TOKEN")),
@@ -84,6 +87,12 @@ func Load() (Config, error) {
 	}
 	if cfg.InboxWorkerEnabled && cfg.FederationDatabaseURL == "" {
 		return Config{}, fmt.Errorf("FEDERATION_INBOX_WORKER_ENABLED requires FEDERATION_DATABASE_URL")
+	}
+	if cfg.FederationDatabaseURL != "" {
+		key, keyErr := base64.StdEncoding.DecodeString(cfg.ActorKeyEncryptionKey)
+		if keyErr != nil || len(key) != 32 {
+			return Config{}, fmt.Errorf("FEDERATION_ACTOR_KEY_ENCRYPTION_KEY must be base64-encoded 32-byte key material when FEDERATION_DATABASE_URL is configured")
+		}
 	}
 	if (cfg.BackendInternalURL == "") != (cfg.BackendInternalToken == "") {
 		return Config{}, fmt.Errorf("BACKEND_INTERNAL_URL and BACKEND_INTERNAL_TOKEN must be configured together")

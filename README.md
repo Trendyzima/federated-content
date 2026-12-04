@@ -182,3 +182,8 @@ The authoritative cross-organ contract is [InstaBox wake/recovery v1](https://gi
 - Backend's push publisher preserves the exact activity ID across retries; Federation's durable delivery queue preserves delivery IDs, leases, bounded retry state and dead-letter records across process restarts. A retry must not create a second ActivityPub activity or lose an accepted delivery.
 - Keep private Backend readiness distinct from Federation process liveness. A ready Federation process does not imply Backend/PostgreSQL readiness; a failed private dependency remains a retryable, fail-closed condition.
 - Keep inbound inbox acceptance, the inbox processor and the outbound delivery worker disabled until their separate signature, consent, replay, durability, interoperability and live cold-start gates pass. The shared wake contract does not itself enable public federation.
+
+
+## Local actor signing-key protection
+
+Local ActivityPub RSA private keys are encrypted in PostgreSQL with AES-256-GCM. Configure `FEDERATION_ACTOR_KEY_ENCRYPTION_KEY` as base64-encoded 32-byte random material (generate with `openssl rand -base64 32`). Keep it in the deployment secret manager and stable across replicas. Startup encrypts legacy plaintext actor keys before serving and fails closed if encryption cannot complete. Back up the secret independently; losing it makes actor keys unrecoverable. Do not rotate without an explicit re-encryption migration. Historical database backups created before this migration may still contain plaintext private keys: restrict and encrypt those backups, apply the existing retention/expiry policy, and do not restore one into service without rerunning the startup encryption migration.
