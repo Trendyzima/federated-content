@@ -54,10 +54,10 @@ These implementation notes describe protocol foundations and historical integrat
 
 ## Service contract
 
-- Public ActivityPub ingress and discovery terminate at this service, not at the Flutter client or the public Backend API.
+- Historical service boundary: public ActivityPub ingress and discovery were implemented in this service rather than in the Flutter client or public Backend API. Current production routing must terminate at Main-owned routes and must not assume this repository is deployed.
 - Historical Backend/Federation directional credentials and private endpoints are implementation-era contracts only. They do not establish an active production connection. Any replacement integration must use a new Main-owned contract and independent server-side credentials; never place credentials in clients or public workflow logs.
-- Backend owns the local-user lookup and eligibility decision. Federation must not create or infer local accounts from usernames.
-- Backend owns post visibility and permissions. Federation may persist remote protocol records but cannot grant local access.
+- Historical integration boundary: the former Backend provider owned local-user lookup and eligibility. Under the current architecture, Main owns local identity and eligibility; this repository must not create or infer local accounts from usernames.
+- Main owns post visibility and permissions. Protocol records from this repository cannot grant local access.
 - Activity delivery is asynchronous. Local publishing must not fail merely because a remote instance is unavailable.
 - Media bytes remain on each member's own Blogger blog. ActivityPub payloads may reference only approved media URLs resolved under Main's ownership, privacy and authorization rules.
 
@@ -92,7 +92,7 @@ For local development, configure `PUBLIC_BASE_URL`, `INSTANCE_DOMAIN`, `FEDERATI
 - Remote ActivityPub objects are stored separately from Testagram-native users and posts. Activity IDs are idempotent; update ordering is monotonic; Delete writes durable tombstones that prevent stale resurrection.
 - Original `to`/`cc` audience fields are retained. Public and unlisted projections may be queried by Backend; followers-only and direct objects are excluded from this shared candidate endpoint.
 - The Bluesky bridge can fetch public author feeds by DID, verifies that the resolved profile DID matches the requested DID, and rejects posts whose AT URI or author DID does not match.
-- Both internal feed endpoints require the Backend-to-Federation bearer credential. Backend must supply actor allowlists only after viewer-specific follow, visibility, block, mute and moderation checks.
+- The legacy internal feed endpoints and Backend bearer are not an active production contract. Main must supply viewer-authorized candidate/actor allowlists only after follow, visibility, block, mute and moderation checks.
 - Federation does not create Testagram accounts, auto-link protocol identities, rank posts, or decide which viewer may see a post.
 
 ## Security and reliability requirements
@@ -109,12 +109,12 @@ For local development, configure `PUBLIC_BASE_URL`, `INSTANCE_DOMAIN`, `FEDERATI
 
 ## Next milestones
 
-1. Durable inbox processing and Backend activity-application contract.
-2. Cross-repository acceptance of Backend's push-based transactional publisher and Federation's durable activity-ingress/recipient queue, including idempotent retries and recovery.
-3. Connect the signed delivery worker to the Backend event outbox and remote follower fan-out; add dead-letter inspection/replay.
-4. Remote post projection, pagination and canonical visibility enforcement.
-5. Cross-repository end-to-end, interoperability, security and load tests.
-6. Production routing, telemetry, incident response and controlled rollout.
+1. Define and review a Main-owned federation adapter contract before any runtime integration.
+2. Prove durable inbox processing, consent enforcement, replay protection and idempotent activity handling in isolated staging.
+3. Prove bounded outbound delivery, retry, dead-letter inspection and recovery without enabling public federation.
+4. Prove remote-object pagination and viewer-specific visibility enforcement through Main.
+5. Complete cross-repository interoperability, security and load tests.
+6. Only after explicit acceptance, define production routing, telemetry, incident response and controlled rollout.
 
 ## Related repositories
 
