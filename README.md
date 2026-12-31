@@ -1,61 +1,29 @@
 # Testagram Federated Content
 
-The ActivityPub protocol service in Testagram's six-runtime-repository platform. The seventh repository, `testagram-api`, governs shared contracts and release compatibility; it is not a runtime service.
+ActivityPub protocol implementation and conformance source for the Blueski/Testagram platform. This repository is **not an independently deployed product runtime** and does not own product identity, authorization, durable product data, media bytes or public application traffic. The authoritative application runtime is [`Trendyzima/blogger-and-GitHub-`](https://github.com/Trendyzima/blogger-and-GitHub-); it owns the user-facing application, API routes, D1-backed product state, identity and authorization, feeds, social actions, publishing orchestration, notifications, commerce and production deployment. Federation capabilities are integrated there only through explicitly approved contracts and routes.
 
-## Six runtime repositories + API contract control plane
+## Integrated platform ownership and boundaries
 
 | Repository | Owns | Must not own |
 | --- | --- | --- |
-| [Testagram Flutter Client](https://github.com/Trendyzima/testagram-flutter-client-) | Native web/mobile UI, presentation and user interactions | Canonical identity, permissions, federation delivery or media durability |
-| [Testagram Backend](https://github.com/Trendyzima/Testagram-backend-) | Native Testagram identity and session lifecycle; canonical profiles, posts, follows, blocks, visibility, authorization and public API | ActivityPub protocol execution or ranking policy |
-| **Federated Content (this repository)** | WebFinger, ActivityPub actors/keys, remote actor cache, signed inbox, protocol outbox and delivery workers | Canonical Testagram users/posts, permissions or media ownership |
-| [Testagram Data Centre](https://github.com/Trendyzima/Testagram-data-centre-) | Federation runtime deployment, private networking, PostgreSQL operations, backups and recovery | Product identity or social application policy |
-| [Testagram CDN](https://github.com/Trendyzima/cdn-) | Approved media byte delivery, edge caching and range/HLS transport | Product visibility, media ownership or federation authorization |
-| [the-algorithm](https://github.com/Trendyzima/the-algorithm) | Optional ranking of Backend-authorized local/remote candidates | Candidate authorization, visibility or social graph |
-| [testagram-api](https://github.com/Trendyzima/testagram-api) | OpenAPI, private contracts, event schemas, SDKs, source pins and cross-repository compatibility CI; not a runtime service | Product data, runtime requests or service authorization |
+| **[Main webapp and runtime](https://github.com/Trendyzima/blogger-and-GitHub-)** | Sole product runtime; identity, sessions, authorization, D1-backed product state, feeds, social actions, publishing orchestration, moderation, notifications, commerce, federation route orchestration and production deployment | Member-owned Blogger media origin; protocol-specific implementation internals owned by this source repository |
+| [Testagram Flutter Client](https://github.com/Trendyzima/testagram-flutter-client-) | Native UI, presentation and user interactions through Main's approved APIs | Canonical identity, permissions, durable product state or independent service authority |
+| [Testagram Backend](https://github.com/Trendyzima/Testagram-backend-) | Optional bounded Blogger video-feed metadata ingestion/staging worker, when explicitly enabled | Public API, identity, sessions, product database, media origin, playback proxy or standalone federation host |
+| [testagram-api](https://github.com/Trendyzima/testagram-api) | API contracts, schemas, SDKs, source pins and cross-repository compatibility governance | Product runtime, product data or service authorization |
+| **Federated Content (this repository)** | ActivityPub protocol implementation, protocol-state model, signatures, inbox/outbox processing foundations and conformance tests | Standalone production runtime, local account authority, product authorization, canonical posts, feed ranking or media ownership |
+| [the-algorithm](https://github.com/Trendyzima/the-algorithm) | Ranking/conformance components for Main-authorized candidates | Candidate authorization, identity or canonical post hydration |
+| [Testagram Data Centre](https://github.com/Trendyzima/Testagram-data-centre-) | Offline data-lifecycle, privacy, retention and recovery conformance fixtures | Product runtime, database, hosting, media origin, replica or VPS operations |
+| [Testagram CDN](https://github.com/Trendyzima/cdn-) | Media-delivery compatibility and conformance components | Product visibility, ownership, authorization or an independent media origin |
 
-The runtime request path is:
+The application request path is:
 
-`Testagram Flutter Client → Testagram Backend → private service APIs/events → Federation / Algorithm / Data Centre / CDN`
+`Flutter client → Main webapp/runtime → approved internal contracts and protocol components`
 
-`testagram-api` is the contract control plane only; it is not in the runtime request path.
+Main is the only product runtime and authorization authority. Each member retains ownership of publishing through their own connected Blogger blog; Blogger remains the durable media origin. Federation code here supplies protocol implementation/conformance material to Main and must not be treated as evidence of a deployed standalone federation service. The Backend worker, if enabled, is limited to temporary metadata staging and is not in the product request path.
 
-Only the Testagram Flutter Client talks to users. Backend remains the authority for identity, post state, authorization, visibility, social graph and media ownership. The ranker returns ordering only; Backend must re-check access and hydrate canonical post data. Federation stores protocol state and must resolve local actors through Backend. Data Centre supplies infrastructure and durable media storage.
+## Historical architecture notes
 
-
-## Canonical seven-repository circuit
-
-This repository is one organ of the Testagram platform. Its integration must follow the shared ownership map and release gates rather than creating a parallel identity, product-data or authorization system.
-
-| Platform organ | Canonical repository | Integration boundary |
-| --- | --- | --- |
-| Client | [testagram-flutter-client-](https://github.com/Trendyzima/testagram-flutter-client-) | Calls public Backend APIs and approved media URLs only; never calls this private service |
-| Identity and product authority | [Testagram-backend-](https://github.com/Trendyzima/Testagram-backend-) | Owns local actors, accounts, sessions, posts, consent, visibility and authorization; calls Federation through directional private credentials |
-| Infrastructure and durable storage | [Testagram-data-centre-](https://github.com/Trendyzima/Testagram-data-centre-) | Owns storage mechanics, processing, backups and recovery; does not become local identity authority |
-| Media delivery | [cdn-](https://github.com/Trendyzima/cdn-) | Delivers Backend-authorized bytes; does not infer visibility or ownership |
-| Protocol federation (this repository) | [federated-content](https://github.com/Trendyzima/federated-content) | Owns WebFinger, ActivityPub protocol state, signatures, inbox/outbox and remote delivery; resolves local actors and objects through Backend |
-| Feed ranking | [the-algorithm](https://github.com/Trendyzima/the-algorithm) | Ranks only Backend-authorized candidate IDs; never authorizes or hydrates records |
-| Contract and release governance | [testagram-api](https://github.com/Trendyzima/testagram-api) | Owns OpenAPI, private schemas, SDKs, immutable source pins and compatibility CI; never handles runtime product traffic |
-
-### Canonical integration references
-
-- [Seven-repository navigation and runtime dependency graph](https://github.com/Trendyzima/testagram-api/blob/main/docs/seven-repository-navigation.md)
-- [Machine-readable runtime service registry](https://github.com/Trendyzima/testagram-api/blob/main/contracts/registry/services.json)
-- [Immutable source pins and contract snapshots](https://github.com/Trendyzima/testagram-api/blob/main/contracts/sources.lock.json)
-- [Locked G0–G7 end-to-end acceptance gates](https://github.com/Trendyzima/testagram-api/blob/main/docs/integration/locked-seven-repository-acceptance.md)
-- [Backend-to-Federation ingress contract](https://github.com/Trendyzima/testagram-api/blob/main/contracts/internal/openapi/federation-ingress-v1.yaml)
-- [Federation-to-Backend provider contract](https://github.com/Trendyzima/testagram-api/blob/main/contracts/internal/openapi/backend-federation-provider-v1.yaml)
-- [Public ActivityPub contract](https://github.com/Trendyzima/testagram-api/blob/main/contracts/upstream/federation/public-activitypub.openapi.yaml)
-
-### Hard trust boundaries
-
-- Flutter never receives Federation service credentials or calls private Federation routes.
-- Backend-to-Federation and Federation-to-Backend credentials are independent, directional and server-only.
-- Federation never creates local Testagram users, changes local permissions, or treats remote identity as proof of a linked Testagram account.
-- A signed inbound activity is untrusted protocol input until signature, replay, actor eligibility, consent and Backend policy checks pass.
-- A durably accepted outbox event is not proof of remote delivery; delivery state, retries and dead letters remain observable and replay-safe.
-- Remote content remains separately namespaced and must pass Backend viewer-specific authorization before it is included in a feed or returned to Flutter.
-- The API control plane validates contracts and immutable source revisions; it is not a runtime gateway.
+Older six-runtime and seven-repository diagrams below are retained only as historical implementation context. They are superseded wherever they assign product identity or API authority to Backend, runtime/database/storage operations to Data Centre, or an independently deployed federation service to this repository. The historical diagrams and contract links are not production topology or deployment evidence.
 
 The canonical API control-plane documents are release-governance references. They do not imply live DNS, deployed workers, successful peer delivery or production acceptance. Those require the corresponding G0–G7 evidence.
 
@@ -82,16 +50,16 @@ This branch implements the durable ActivityPub identity and signed-ingress found
 6. Add end-to-end tests across Backend, Federation and Data Centre, plus Mastodon/GoToSocial interoperability and load tests.
 7. Finish public domain routing, TLS, observability, operational recovery and production rollout controls.
 
-Backend is the sole transactional outbox publisher. After its local post transaction commits, it sends the versioned, authorized activity to Federation `POST /internal/v1/activities` using the dedicated Backend-to-Federation bearer. Federation rechecks the canonical actor through the private Backend API, creates the ActivityPub activity and recipient delivery rows durably, then returns HTTP 202. The Federation delivery worker consumes those durable rows; it does not poll Backend's outbox. The signed inbox processor uses leases, crash recovery, bounded retries and dead-letter quarantine. It rechecks local federation consent, applies Follow/Undo to Backend, and persists Create/Update/Delete remote-object projections for Backend-authorized reads. Like/Announce and other unsupported inbound activity types remain quarantined pending their projection contract. The private `GET /internal/v1/worker-status` endpoint reports exactly three implemented flags (`delivery_worker`, `inbox_worker`, `inbox_accept`) only to callers presenting the separate Backend ingress bearer.
+These implementation notes describe protocol foundations and historical integration contracts, not the current production request topology. Any future Main-to-Federation adapter must be explicitly specified, security-reviewed and tested against Main-owned identity, consent, authorization and durable state before activation. No private Backend dependency, worker flag or historical endpoint description in this README grants deployment or activation approval.
 
 ## Service contract
 
-- Public ActivityPub ingress and discovery terminate at this service, not at the Flutter client or the public Backend API.
-- Federation-to-Backend calls use `BACKEND_INTERNAL_URL` and `BACKEND_INTERNAL_TOKEN` on a private network; the production Data Centre overlay points this to `http://api:8082`, the Backend's Docker-only internal listener (public port `8080` serves liveness and application routes only). This value is the Backend's `FEDERATION_BACKEND_INTERNAL_TOKEN`. Backend-to-Federation ingress uses the separate `FEDERATION_INGRESS_TOKEN`, mapped from Backend's `FEDERATION_INTERNAL_TOKEN`. Both secrets must be independently generated and at least 32 characters. Never reuse either directional credential. Readiness calls the private `GET /internal/v1/federation/readyz` endpoint with the Federation-to-Backend credential.
-- Backend owns the local-user lookup and eligibility decision. Federation must not create or infer local accounts from usernames.
-- Backend owns post visibility and permissions. Federation may persist remote protocol records but cannot grant local access.
+- Historical service boundary: public ActivityPub ingress and discovery were implemented in this service rather than in the Flutter client or public Backend API. Current production routing must terminate at Main-owned routes and must not assume this repository is deployed.
+- Historical Backend/Federation directional credentials and private endpoints are implementation-era contracts only. They do not establish an active production connection. Any replacement integration must use a new Main-owned contract and independent server-side credentials; never place credentials in clients or public workflow logs.
+- Historical integration boundary: the former Backend provider owned local-user lookup and eligibility. Under the current architecture, Main owns local identity and eligibility; this repository must not create or infer local accounts from usernames.
+- Main owns post visibility and permissions. Protocol records from this repository cannot grant local access.
 - Activity delivery is asynchronous. Local publishing must not fail merely because a remote instance is unavailable.
-- Media bytes remain under Data Centre's B2/R2 and replica/recovery lifecycle; ActivityPub payloads may reference only approved, durable media URLs.
+- Media bytes remain on each member's own Blogger blog. ActivityPub payloads may reference only approved media URLs resolved under Main's ownership, privacy and authorization rules.
 
 ## Run locally
 
@@ -103,7 +71,7 @@ go test -race ./...
 go run ./cmd/federation-api
 ```
 
-The HTTP service listens on `:8081` by default.
+The HTTP service listens on `:8081` by default for isolated development and conformance testing only. This local process is not a production deployment target.
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -124,7 +92,7 @@ For local development, configure `PUBLIC_BASE_URL`, `INSTANCE_DOMAIN`, `FEDERATI
 - Remote ActivityPub objects are stored separately from Testagram-native users and posts. Activity IDs are idempotent; update ordering is monotonic; Delete writes durable tombstones that prevent stale resurrection.
 - Original `to`/`cc` audience fields are retained. Public and unlisted projections may be queried by Backend; followers-only and direct objects are excluded from this shared candidate endpoint.
 - The Bluesky bridge can fetch public author feeds by DID, verifies that the resolved profile DID matches the requested DID, and rejects posts whose AT URI or author DID does not match.
-- Both internal feed endpoints require the Backend-to-Federation bearer credential. Backend must supply actor allowlists only after viewer-specific follow, visibility, block, mute and moderation checks.
+- The legacy internal feed endpoints and Backend bearer are not an active production contract. Main must supply viewer-authorized candidate/actor allowlists only after follow, visibility, block, mute and moderation checks.
 - Federation does not create Testagram accounts, auto-link protocol identities, rank posts, or decide which viewer may see a post.
 
 ## Security and reliability requirements
@@ -141,12 +109,12 @@ For local development, configure `PUBLIC_BASE_URL`, `INSTANCE_DOMAIN`, `FEDERATI
 
 ## Next milestones
 
-1. Durable inbox processing and Backend activity-application contract.
-2. Cross-repository acceptance of Backend's push-based transactional publisher and Federation's durable activity-ingress/recipient queue, including idempotent retries and recovery.
-3. Connect the signed delivery worker to the Backend event outbox and remote follower fan-out; add dead-letter inspection/replay.
-4. Remote post projection, pagination and canonical visibility enforcement.
-5. Cross-repository end-to-end, interoperability, security and load tests.
-6. Production routing, telemetry, incident response and controlled rollout.
+1. Define and review a Main-owned federation adapter contract before any runtime integration.
+2. Prove durable inbox processing, consent enforcement, replay protection and idempotent activity handling in isolated staging.
+3. Prove bounded outbound delivery, retry, dead-letter inspection and recovery without enabling public federation.
+4. Prove remote-object pagination and viewer-specific visibility enforcement through Main.
+5. Complete cross-repository interoperability, security and load tests.
+6. Only after explicit acceptance, define production routing, telemetry, incident response and controlled rollout.
 
 ## Related repositories
 
