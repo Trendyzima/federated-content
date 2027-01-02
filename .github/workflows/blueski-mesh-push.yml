@@ -18,7 +18,7 @@ concurrency:
 jobs:
   notify-mesh:
     name: Validate this change across the ten-node mesh
-    uses: Trendyzima/blogger-and-GitHub-/.github/workflows/blueski-event-orchestrator.yml@471056342b93336760e9d0ddc14a175775a2fc85
+    uses: Trendyzima/blogger-and-GitHub-/.github/workflows/blueski-event-orchestrator.yml@ac67c4aaf8e029716569db203046b9a6027465da
     with:
       producer: "federated-content"
       source_commit: ${{ github.sha }}
