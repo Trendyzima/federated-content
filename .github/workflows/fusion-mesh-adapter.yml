@@ -23,18 +23,18 @@ permissions:
 
 jobs:
   node:
-    uses: Trendyzima/actions-rank/.github/workflows/reusable-fusion-check.yml@4052299bdcc2f4d97906e7a6b6676cccb005a1ec
+    uses: Trendyzima/actions-rank/.github/workflows/reusable-fusion-check.yml@89d47dd8b2e208f03a8485f1cf8a9caaa88bc064
     with:
       node_id: federated-content
       repository: Trendyzima/federated-content
-      orchestrator_ref: 4052299bdcc2f4d97906e7a6b6676cccb005a1ec
+      orchestrator_ref: 89d47dd8b2e208f03a8485f1cf8a9caaa88bc064
       event_payload: ${{ github.event_name == 'repository_dispatch' && toJSON(github.event.client_payload) || '{}' }}
       dispatch_action: ${{ github.event_name == 'repository_dispatch' && github.event.action || '' }}
 
   main-push-verification:
     if: github.event_name == 'pull_request'
     name: Call Main's reusable ten-node event orchestrator
-    uses: Trendyzima/blogger-and-GitHub-/.github/workflows/blueski-event-orchestrator.yml@ac67c4aaf8e029716569db203046b9a6027465da
+    uses: Trendyzima/blogger-and-GitHub-/.github/workflows/blueski-event-orchestrator.yml@d31b9ac7cf44405faf24dae6f25b1e2d416a3280
     with:
       producer: federated-content
       source_commit: ${{ github.event.pull_request.head.sha }}
@@ -44,7 +44,7 @@ jobs:
   main-push-event-verification:
     if: github.event_name == 'push'
     name: Call Main's reusable ten-node event orchestrator after a main push
-    uses: Trendyzima/blogger-and-GitHub-/.github/workflows/blueski-event-orchestrator.yml@ac67c4aaf8e029716569db203046b9a6027465da
+    uses: Trendyzima/blogger-and-GitHub-/.github/workflows/blueski-event-orchestrator.yml@d31b9ac7cf44405faf24dae6f25b1e2d416a3280
     with:
       producer: federated-content
       source_commit: ${{ github.sha }}
