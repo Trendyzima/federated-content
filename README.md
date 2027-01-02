@@ -2,64 +2,45 @@
 
 ActivityPub protocol implementation and conformance source for the Blueski/Testagram platform. This repository is **not an independently deployed product runtime** and does not own product identity, authorization, durable product data, media bytes or public application traffic. The authoritative application runtime is [`Trendyzima/blogger-and-GitHub-`](https://github.com/Trendyzima/blogger-and-GitHub-); it owns the user-facing application, API routes, D1-backed product state, identity and authorization, feeds, social actions, publishing orchestration, notifications, commerce and production deployment. Federation capabilities are integrated there only through explicitly approved contracts and routes.
 
-## Integrated platform ownership and boundaries
+## Authoritative ten-repository ownership and boundaries
 
 | Repository | Owns | Must not own |
 | --- | --- | --- |
-| **[Main webapp and runtime](https://github.com/Trendyzima/blogger-and-GitHub-)** | Sole product runtime; identity, sessions, authorization, D1-backed product state, feeds, social actions, publishing orchestration, moderation, notifications, commerce, federation route orchestration and production deployment | Member-owned Blogger media origin; protocol-specific implementation internals owned by this source repository |
-| [Testagram Flutter Client](https://github.com/Trendyzima/testagram-flutter-client-) | Native UI, presentation and user interactions through Main's approved APIs | Canonical identity, permissions, durable product state or independent service authority |
-| [Testagram Backend](https://github.com/Trendyzima/Testagram-backend-) | Optional bounded Blogger video-feed metadata ingestion/staging worker, when explicitly enabled | Public API, identity, sessions, product database, media origin, playback proxy or standalone federation host |
-| [testagram-api](https://github.com/Trendyzima/testagram-api) | API contracts, schemas, SDKs, source pins and cross-repository compatibility governance | Product runtime, product data or service authorization |
-| **Federated Content (this repository)** | ActivityPub protocol implementation, protocol-state model, signatures, inbox/outbox processing foundations and conformance tests | Standalone production runtime, local account authority, product authorization, canonical posts, feed ranking or media ownership |
-| [the-algorithm](https://github.com/Trendyzima/the-algorithm) | Ranking/conformance components for Main-authorized candidates | Candidate authorization, identity or canonical post hydration |
-| [Testagram Data Centre](https://github.com/Trendyzima/Testagram-data-centre-) | Offline data-lifecycle, privacy, retention and recovery conformance fixtures | Product runtime, database, hosting, media origin, replica or VPS operations |
-| [Testagram CDN](https://github.com/Trendyzima/cdn-) | Media-delivery compatibility and conformance components | Product visibility, ownership, authorization or an independent media origin |
+| **[Main webapp and runtime](https://github.com/Trendyzima/blogger-and-GitHub-)** | Sole product runtime; identity, sessions, authorization, D1-backed product state, feeds, social actions, publishing, moderation, notifications, commerce, production federation routes and deployment | Member-owned Blogger media origin; protocol implementation internals |
+| [Testagram Flutter Client](https://github.com/Trendyzima/testagram-flutter-client-) | Native UI, presentation, device interactions and Main API consumption | Canonical identity, permissions, durable product state or independent service authority |
+| [testagram-api](https://github.com/Trendyzima/testagram-api) | Canonical API contracts, schemas, SDKs, route inventory, source pins and compatibility governance | Product runtime, product data or service authorization |
+| [Actions Rank](https://github.com/Trendyzima/actions-rank) | Cross-repository CI, immutable source verification, acknowledgments and offline ranking evaluation | Production ranking, product runtime, member data or production mutation |
+| [Federation](https://github.com/Trendyzima/federation) | Portable ActivityPub/WebFinger primitives, parsing, validation, serialization and protocol conformance | Product identity, durable product state, production routes or independent runtime |
+| [Testagram CDN](https://github.com/Trendyzima/cdn-) | Blogger-origin media-delivery compatibility and conformance fixtures | Product visibility, ownership, authorization or independent media origin |
+| [the-algorithm](https://github.com/Trendyzima/the-algorithm) | Ranking research and deterministic evaluation components for Main-authorized candidates | Candidate authorization, identity or canonical post hydration |
+| [Community Notes](https://github.com/Trendyzima/communitynotes) | Notes methodology, contribution/scoring research and offline evaluation | Product records, identity, permissions or moderation authority |
+| [Testagram Backend](https://github.com/Trendyzima/Testagram-backend-) | Optional bounded Blogger video-feed metadata ingestion/staging worker | Public API, identity, sessions, product database, media origin or general backend |
+| **Federated Content (this repository)** | Go reference implementation for signed ActivityPub ingress, inbox/outbox processing, remote activity lifecycle and delivery-state conformance | Independent production runtime, local account authority, product authorization, canonical posts, feed ranking or media ownership |
+
+`Trendyzima/Testagram-data-centre-` is auxiliary read-only lifecycle/recovery conformance support outside the authoritative ten. It is not a platform organ, is not a mesh receiver and must not count toward ten-node acceptance.
 
 The application request path is:
 
-`Flutter client → Main webapp/runtime → approved internal contracts and protocol components`
+`Flutter client → Main webapp/runtime → reviewed API contracts → Main-owned production routes`
 
-Main is the only product runtime and authorization authority. Each member retains ownership of publishing through their own connected Blogger blog; Blogger remains the durable media origin. Federation code here supplies protocol implementation/conformance material to Main and must not be treated as evidence of a deployed standalone federation service. The Backend worker, if enabled, is limited to temporary metadata staging and is not in the product request path.
-
+Main is the only product runtime and authorization authority. Each member publishes through their own connected Blogger blog; Blogger remains the durable media origin. The `federation` repository supplies portable protocol primitives. This repository supplies a Go reference processing/conformance implementation. Neither repository is a standalone production service; Main owns production execution, identity, consent, authorization and durable product state.
 ## Historical architecture notes
 
 Older six-runtime and seven-repository diagrams below are retained only as historical implementation context. They are superseded wherever they assign product identity or API authority to Backend, runtime/database/storage operations to Data Centre, or an independently deployed federation service to this repository. The historical diagrams and contract links are not production topology or deployment evidence.
 
 The canonical API control-plane documents are release-governance references. They do not imply live DNS, deployed workers, successful peer delivery or production acceptance. Those require the corresponding G0–G7 evidence.
 
-## Current implementation status
+## Reference implementation status — not production acceptance
 
-This branch implements the durable ActivityPub identity and signed-ingress foundation:
+This repository contains a Go reference implementation and conformance surface for signed ActivityPub ingress, actor/object handling, inbox processing, durable delivery records and bounded outbound delivery. Its current code includes PostgreSQL-backed state and a private legacy Backend callback. These capabilities are useful for protocol and failure-mode testing, but they are **not evidence of a deployed production federation service** and must not be connected to production as-is.
 
-- WebFinger resolves local handles through the private Backend API. Only active, explicitly opted-in profiles are eligible.
-- Per-user actor documents and RSA key pairs are persisted in Federation PostgreSQL; actor keys survive service restarts.
-- Actor documents and persisted outbox collections are served with ActivityPub content negotiation.
-- Inbound requests are checked using RSA-SHA256 HTTP Signatures, Date and Digest validation, actor/key ownership checks, bounded request bodies and safe remote-key resolution.
-- Verified remote actor metadata and inbox activities are persisted idempotently before the service returns HTTP 202.
-- PostgreSQL delivery records support atomic claims, leases, acknowledgements, bounded retries and dead-letter state.
-- An opt-in outbound worker claims leased delivery jobs, signs HTTP POST requests with the local actor RSA key, uses a redirect-disabled public-IP-only HTTPS client, acknowledges successful/duplicate responses, retries transient failures and dead-letters permanent rejections. It remains disabled unless `FEDERATION_DELIVERY_WORKER_ENABLED=true`.
-- Readiness requires both durable Federation storage and the private Backend dependency. A missing dependency fails closed with HTTP 503.
+- The private Backend dependency is a historical implementation boundary. It is not the new platform identity authority. Main must own actor identity, eligibility, consent, visibility, authorization, durable product state and production routes.
+- PostgreSQL-backed actor, inbox and delivery state in this repository is reference/conformance state, not the new platform's authoritative database. Do not create or operate a competing product database.
+- Signed ingress, digest/date validation, idempotent persistence, leases, retry and dead-letter behavior exist as reference code and require isolated tests against the approved Main contracts.
+- Outbound delivery remains opt-in and disabled by default. A local worker flag does not authorize production activation.
+- The current Main-to-reference integration is not proven. There is no claim of live peer delivery, interoperable public federation, production DNS/TLS routing or production acceptance.
 
-**This is not yet a complete or production-ready federation service.** The following work remains before public federation can be enabled:
-
-1. Run the existing leased inbox processor only in isolated staging after signed-ingress, replay, consent and Backend callback acceptance. Follow/Undo update the canonical Backend relationship; Create/Update/Delete are persisted as separately namespaced remote-object projections. Like/Announce remain quarantined until their projection and authorization contracts are implemented.
-2. Preserve the single publisher direction: Backend commits its transactional outbox and pushes each authorized activity to Federation `POST /internal/v1/activities`; Federation durably enqueues delivery rows before returning HTTP 202. There is no Federation outbox poller or outbox cursor.
-3. Exercise the existing Backend activity producer and signed delivery worker together in staging, including successful delivery, duplicate delivery, transient retry, permanent rejection and dead-letter replay. The worker remains disabled by default.
-4. Extend the current bounded follower fan-out (maximum 1,000 distinct inboxes per activity) to cursor-paginated batches with bounded concurrency, backpressure and recipient deduplication before large-scale public release.
-5. Complete cross-service tests proving remote-object pagination and viewer-specific visibility, blocks, moderation and deletion are rechecked by Backend before remote projections reach a feed.
-6. Add end-to-end tests across Backend, Federation and Data Centre, plus Mastodon/GoToSocial interoperability and load tests.
-7. Finish public domain routing, TLS, observability, operational recovery and production rollout controls.
-
-These implementation notes describe protocol foundations and historical integration contracts, not the current production request topology. Any future Main-to-Federation adapter must be explicitly specified, security-reviewed and tested against Main-owned identity, consent, authorization and durable state before activation. No private Backend dependency, worker flag or historical endpoint description in this README grants deployment or activation approval.
-
-## Service contract
-
-- Historical service boundary: public ActivityPub ingress and discovery were implemented in this service rather than in the Flutter client or public Backend API. Current production routing must terminate at Main-owned routes and must not assume this repository is deployed.
-- Historical Backend/Federation directional credentials and private endpoints are implementation-era contracts only. They do not establish an active production connection. Any replacement integration must use a new Main-owned contract and independent server-side credentials; never place credentials in clients or public workflow logs.
-- Historical integration boundary: the former Backend provider owned local-user lookup and eligibility. Under the current architecture, Main owns local identity and eligibility; this repository must not create or infer local accounts from usernames.
-- Main owns post visibility and permissions. Protocol records from this repository cannot grant local access.
-- Activity delivery is asynchronous. Local publishing must not fail merely because a remote instance is unavailable.
-- Media bytes remain on each member's own Blogger blog. ActivityPub payloads may reference only approved media URLs resolved under Main's ownership, privacy and authorization rules.
+**Outstanding integration gaps:** define and review the Main-owned adapter contract; replace historical private-Backend assumptions with explicit Main-owned interfaces; prove signature/key ownership and consent mapping; verify remote object visibility, block, moderation and deletion rechecks; run duplicate/replay/retry/dead-letter fault tests; and establish Mastodon/GoToSocial interoperability in isolated staging. Main remains the sole production authority throughout.
 
 ## Run locally
 
