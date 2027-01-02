@@ -1,0 +1,53 @@
+name: Testagram fusion mesh adapter
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  repository_dispatch:
+    types:
+      - contract.released
+      - repository.changed
+      - compatibility.requested
+      - compatibility.completed
+      - evaluation.requested
+      - evaluation.completed
+      - webhook.received
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  node:
+    uses: Trendyzima/actions-rank/.github/workflows/reusable-fusion-check.yml@067d6349814fc4875330cfffa526ce2b48c1bf4c
+    with:
+      node_id: federated-content
+      repository: Trendyzima/federated-content
+      orchestrator_ref: 067d6349814fc4875330cfffa526ce2b48c1bf4c
+      event_payload: ${{ github.event_name == 'repository_dispatch' && toJSON(github.event.client_payload) || '{}' }}
+      dispatch_action: ${{ github.event_name == 'repository_dispatch' && github.event.action || '' }}
+
+  main-push-verification:
+    if: github.event_name == 'pull_request'
+    name: Call Main's reusable ten-node event orchestrator
+    uses: Trendyzima/blogger-and-GitHub-/.github/workflows/blueski-event-orchestrator.yml@471056342b93336760e9d0ddc14a175775a2fc85
+    with:
+      producer: federated-content
+      source_commit: ${{ github.event.pull_request.head.sha }}
+      contract_version: "1"
+    permissions:
+      contents: read
+  main-push-event-verification:
+    if: github.event_name == 'push'
+    name: Call Main's reusable ten-node event orchestrator after a main push
+    uses: Trendyzima/blogger-and-GitHub-/.github/workflows/blueski-event-orchestrator.yml@471056342b93336760e9d0ddc14a175775a2fc85
+    with:
+      producer: federated-content
+      source_commit: ${{ github.sha }}
+      contract_version: "1"
+    permissions:
+      contents: read
